@@ -6,14 +6,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Database, LogOut, Menu, Plus } from 'lucide-react';
 import {
+  AuditLogEntry,
+  DEFAULT_READINESS_WEIGHTS,
   ImprovementItem,
   InterviewRecord,
   JobApplication,
+  JobOpening,
   JobSearchActivity,
   MODULES,
   MarketUpdate,
+  MockInterviewRecord,
+  NotificationItem,
   PLACEMENT_STAGES,
   PlacementRecord,
+  ReadinessWeights,
+  ResumeAnalysisRecord,
   Student,
   UserRole,
   generateNextStudentId,
@@ -24,8 +31,12 @@ import {
   SEED_APPLICATIONS,
   SEED_IMPROVEMENTS,
   SEED_INTERVIEWS,
+  SEED_JOB_OPENINGS,
   SEED_MARKET_UPDATES,
+  SEED_MOCK_INTERVIEWS,
+  SEED_NOTIFICATIONS,
   SEED_PLACEMENTS,
+  SEED_RESUME_ANALYSES,
   SEED_STUDENTS,
 } from './data/seedData';
 import {
@@ -36,6 +47,7 @@ import {
   subscribeCollection,
   updateStudentRecord,
 } from './services/firestoreService';
+import { setAuthBearerToken, staffLoginApi } from './services/apiClient';
 import { Sidebar } from './components/Sidebar';
 import { RoleSelectHome } from './components/RoleSelectHome';
 import { StatCards } from './components/StatCards';
@@ -44,6 +56,8 @@ import { StudentFormModal } from './components/StudentFormModal';
 import { StudentDetailModal } from './components/StudentDetailModal';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { StudentSelfView } from './components/StudentSelfView';
+import { NotificationCenter } from './components/NotificationCenter';
+import { PublicPortfolioView } from './components/PublicPortfolioView';
 import { ProfileReviewModule } from './components/modules/ProfileReviewModule';
 import { ImprovementTrackerModule } from './components/modules/ImprovementTrackerModule';
 import { CandidateRankingModule } from './components/modules/CandidateRankingModule';
@@ -53,6 +67,13 @@ import { InterviewTrackerModule } from './components/modules/InterviewTrackerMod
 import { JobMarketUpdatesModule } from './components/modules/JobMarketUpdatesModule';
 import { PlacementTrackerModule } from './components/modules/PlacementTrackerModule';
 import { DashboardReportsModule } from './components/modules/DashboardReportsModule';
+import { AiResumeAnalyzerModule } from './components/modules/AiResumeAnalyzerModule';
+import { AiJobMatchingModule } from './components/modules/AiJobMatchingModule';
+import { AiMockInterviewModule } from './components/modules/AiMockInterviewModule';
+import { SkillGapAnalysisModule } from './components/modules/SkillGapAnalysisModule';
+import { AiCareerMentorModule } from './components/modules/AiCareerMentorModule';
+import { DigitalPortfolioModule } from './components/modules/DigitalPortfolioModule';
+import { GovernanceSecurityModule } from './components/modules/GovernanceSecurityModule';
 
 const THEME_STORAGE_KEY = 'bug_spotter_theme_v1';
 const SESSION_STORAGE_KEY = 'bug_spotter_session_v1';
@@ -81,24 +102,36 @@ function loadInitialSession(): SavedSession | null {
     if (parsed.role === 'Admin' || parsed.role === 'Placement Executive') {
       return { role: parsed.role, studentId: '' };
     }
-    if (parsed.role === 'Student' && typeof parsed.studentId === 'string' && parsed.studentId.trim()) {
-      return { role: 'Student', studentId: parsed.studentId };
-    }
   } catch {
     // Ignore localStorage restrictions
   }
   return null;
 }
 
+function readPortfolioSlugFromUrl(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const slug = params.get('portfolio')?.trim();
+    return slug ? slug : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const initialSession = useMemo(() => loadInitialSession(), []);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(loadInitialTheme);
+  const [publicPortfolioSlug, setPublicPortfolioSlug] = useState<string | null>(
+    readPortfolioSlugFromUrl
+  );
+
   const [role, setRole] = useState<UserRole>(initialSession?.role ?? 'Admin');
-  const [hasEnteredRole, setHasEnteredRole] = useState<boolean>(initialSession !== null);
+  const [hasEnteredRole, setHasEnteredRole] = useState<boolean>(false);
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     initialSession?.studentId ?? ''
   );
+
   const [sessionReady, setSessionReady] = useState(false);
   const [sessionUid, setSessionUid] = useState('local-workspace');
 
@@ -110,6 +143,12 @@ export default function App() {
   const [interviews, setInterviews] = useState<InterviewRecord[]>([]);
   const [marketUpdates, setMarketUpdates] = useState<MarketUpdate[]>([]);
   const [placements, setPlacements] = useState<PlacementRecord[]>([]);
+  const [jobOpenings, setJobOpenings] = useState<JobOpening[]>([]);
+  const [resumeAnalyses, setResumeAnalyses] = useState<ResumeAnalysisRecord[]>([]);
+  const [mockInterviews, setMockInterviews] = useState<MockInterviewRecord[]>([]);
+  const [settingsDocs, setSettingsDocs] = useState<ReadinessWeights[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [seeding, setSeeding] = useState(false);
 
   // Navigation & UI state
@@ -141,34 +180,48 @@ export default function App() {
     }
   }, [theme]);
 
-  // Persist active session
+  // Persist lightweight staff role preference (never stores tokens or passwords)
   useEffect(() => {
     try {
-      if (!hasEnteredRole) {
+      if (!hasEnteredRole || (role !== 'Admin' && role !== 'Placement Executive')) {
         window.localStorage.removeItem(SESSION_STORAGE_KEY);
       } else {
         window.localStorage.setItem(
           SESSION_STORAGE_KEY,
-          JSON.stringify({ role, studentId: selectedStudentId })
+          JSON.stringify({ role, studentId: '' })
         );
       }
     } catch {
       // Ignore localStorage restrictions
     }
-  }, [hasEnteredRole, role, selectedStudentId]);
+  }, [hasEnteredRole, role]);
 
-  // Passwordless session bootstrap (Anonymous Firestore with automatic localStorage fallback)
+  // Bootstrap Firestore session + restore server Bearer token if staff session had no passcode
   useEffect(() => {
     let active = true;
-    initPasswordlessSession().then((res) => {
+    initPasswordlessSession().then(async (res) => {
       if (!active) return;
       setSessionUid(res.uid);
-      setSessionReady(true);
+      if (
+        initialSession &&
+        (initialSession.role === 'Admin' || initialSession.role === 'Placement Executive')
+      ) {
+        try {
+          await staffLoginApi({ role: initialSession.role });
+          if (active) {
+            setRole(initialSession.role);
+            setHasEnteredRole(true);
+          }
+        } catch {
+          if (active) setHasEnteredRole(false);
+        }
+      }
+      if (active) setSessionReady(true);
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialSession]);
 
   // Collection subscriptions
   useEffect(() => {
@@ -184,6 +237,12 @@ export default function App() {
       subscribeCollection<InterviewRecord>('interviews', setInterviews),
       subscribeCollection<MarketUpdate>('marketUpdates', setMarketUpdates),
       subscribeCollection<PlacementRecord>('placements', setPlacements),
+      subscribeCollection<JobOpening>('jobOpenings', setJobOpenings),
+      subscribeCollection<ResumeAnalysisRecord>('resumeAnalyses', setResumeAnalyses),
+      subscribeCollection<MockInterviewRecord>('mockInterviews', setMockInterviews),
+      subscribeCollection<ReadinessWeights>('settings', setSettingsDocs),
+      subscribeCollection<NotificationItem>('notifications', setNotifications),
+      subscribeCollection<AuditLogEntry>('auditLogs', setAuditLogs),
     ];
 
     return () => {
@@ -192,6 +251,13 @@ export default function App() {
       }
     };
   }, [sessionReady]);
+
+  const readinessWeights = useMemo(() => {
+    return (
+      settingsDocs.find((s) => s.id === 'readiness_weights') ??
+      DEFAULT_READINESS_WEIGHTS
+    );
+  }, [settingsDocs]);
 
   const isStudentView = role === 'Student';
   const canAddOrEdit = role === 'Admin' || role === 'Placement Executive';
@@ -202,8 +268,8 @@ export default function App() {
   }, [isStudentView, students, selectedStudentId]);
 
   const scopedStudents = useMemo(() => {
-    if (!isStudentView) return students;
-    return activeStudentProfile ? [activeStudentProfile] : [];
+    if (isStudentView) return activeStudentProfile ? [activeStudentProfile] : [];
+    return students;
   }, [isStudentView, students, activeStudentProfile]);
 
   const scopedImprovements = useMemo(() => {
@@ -267,6 +333,7 @@ export default function App() {
   const nextStudentId = useMemo(() => generateNextStudentId(students), [students]);
 
   const handleLogout = () => {
+    setAuthBearerToken(null);
     setFormOpen(false);
     setEditingStudent(null);
     setViewingStudentId(null);
@@ -320,11 +387,29 @@ export default function App() {
         interviews: SEED_INTERVIEWS,
         marketUpdates: SEED_MARKET_UPDATES,
         placements: SEED_PLACEMENTS,
+        jobOpenings: SEED_JOB_OPENINGS,
+        resumeAnalyses: SEED_RESUME_ANALYSES,
+        mockInterviews: SEED_MOCK_INTERVIEWS,
+        notifications: SEED_NOTIFICATIONS,
       });
     } finally {
       setSeeding(false);
     }
   };
+
+  if (publicPortfolioSlug) {
+    return (
+      <PublicPortfolioView
+        slug={publicPortfolioSlug}
+        theme={theme}
+        onToggleTheme={() => setTheme((p) => (p === 'dark' ? 'light' : 'dark'))}
+        onReturnHome={() => {
+          window.history.replaceState({}, '', '/');
+          setPublicPortfolioSlug(null);
+        }}
+      />
+    );
+  }
 
   if (!sessionReady) {
     return (
@@ -438,6 +523,15 @@ export default function App() {
               </button>
             )}
 
+            <NotificationCenter
+              role={role}
+              currentUid={sessionUid}
+              activeStudent={activeStudentProfile}
+              notifications={notifications}
+              interviews={interviews}
+              jobOpenings={jobOpenings}
+            />
+
             <button
               type="button"
               onClick={handleLogout}
@@ -465,7 +559,7 @@ export default function App() {
                         Database Ready
                       </h2>
                       <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                        No students recorded yet. Load the 8 sample students and demo records across all 12 modules, or add your first student manually.
+                        No students recorded yet. Load the 8 sample students and demo records across all modules, or add your first student manually.
                       </p>
                     </div>
                     <button
@@ -551,6 +645,8 @@ export default function App() {
               students={scopedStudents}
               activities={scopedActivities}
               applications={scopedApplications}
+              mockInterviews={mockInterviews}
+              readinessWeights={readinessWeights}
               role={role}
             />
           )}
@@ -603,10 +699,78 @@ export default function App() {
             <DashboardReportsModule
               students={scopedStudents}
               improvements={scopedImprovements}
+              activities={scopedActivities}
               applications={scopedApplications}
               interviews={scopedInterviews}
               placements={scopedPlacements}
+              mockInterviews={mockInterviews}
+              readinessWeights={readinessWeights}
               role={role}
+            />
+          )}
+
+          {activeModule.id === 13 && (
+            <AiResumeAnalyzerModule
+              students={scopedStudents}
+              resumeAnalyses={resumeAnalyses}
+              role={role}
+              currentUid={sessionUid}
+            />
+          )}
+
+          {activeModule.id === 14 && (
+            <AiJobMatchingModule
+              students={scopedStudents}
+              jobOpenings={jobOpenings}
+              activities={scopedActivities}
+              applications={scopedApplications}
+              mockInterviews={mockInterviews}
+              readinessWeights={readinessWeights}
+              role={role}
+              currentUid={sessionUid}
+            />
+          )}
+
+          {activeModule.id === 15 && (
+            <AiMockInterviewModule
+              students={scopedStudents}
+              mockInterviews={mockInterviews}
+              role={role}
+              currentUid={sessionUid}
+            />
+          )}
+
+          {activeModule.id === 16 && (
+            <SkillGapAnalysisModule students={scopedStudents} role={role} />
+          )}
+
+          {activeModule.id === 17 && (
+            <AiCareerMentorModule
+              students={scopedStudents}
+              jobOpenings={jobOpenings}
+              role={role}
+            />
+          )}
+
+          {activeModule.id === 18 && (
+            <DigitalPortfolioModule
+              students={scopedStudents}
+              activities={scopedActivities}
+              applications={scopedApplications}
+              mockInterviews={mockInterviews}
+              placements={scopedPlacements}
+              readinessWeights={readinessWeights}
+              role={role}
+              currentUid={sessionUid}
+            />
+          )}
+
+          {activeModule.id === 19 && role === 'Admin' && (
+            <GovernanceSecurityModule
+              currentUid={sessionUid}
+              actorName={actorName}
+              readinessWeights={readinessWeights}
+              auditLogs={auditLogs}
             />
           )}
         </main>
@@ -619,6 +783,7 @@ export default function App() {
           mode={formMode}
           role={role}
           initialStudent={editingStudent}
+          existingStudents={students}
           nextStudentId={nextStudentId}
           onClose={() => {
             setFormOpen(false);

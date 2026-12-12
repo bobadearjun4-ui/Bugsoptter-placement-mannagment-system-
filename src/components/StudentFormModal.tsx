@@ -9,12 +9,14 @@ import {
   Student,
   UserRole,
 } from '../types/placement';
+import { setStudentCredentialsApi } from '../services/apiClient';
 
 interface StudentFormModalProps {
   isOpen: boolean;
   mode: 'add' | 'edit';
   role: UserRole;
   initialStudent: Student | null;
+  existingStudents: Student[];
   nextStudentId: string;
   onClose: () => void;
   onSubmit: (student: Student) => Promise<void> | void;
@@ -25,6 +27,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   mode,
   role,
   initialStudent,
+  existingStudents,
   nextStudentId,
   onClose,
   onSubmit,
@@ -39,8 +42,19 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   const [jobSearchStatus, setJobSearchStatus] = useState<JobSearchStatus>('Active');
   const [stage, setStage] = useState<PlacementStage>('Course Completed');
   const [notes, setNotes] = useState('');
+
+  // Extended profile & credentials
+  const [education, setEducation] = useState('');
+  const [skillsText, setSkillsText] = useState('');
+  const [projects, setProjects] = useState('');
+  const [certificationsText, setCertificationsText] = useState('');
+  const [githubUrl, setGithubUrl] = useState('');
+  const [achievements, setAchievements] = useState('');
+  const [codingAssessmentScore, setCodingAssessmentScore] = useState(75);
+  const [portfolioPublic, setPortfolioPublic] = useState(false);
+
   const [loginId, setLoginId] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -57,8 +71,16 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setJobSearchStatus(initialStudent.jobSearchStatus);
       setStage(initialStudent.stage);
       setNotes(initialStudent.notes);
+      setEducation(initialStudent.education ?? '');
+      setSkillsText((initialStudent.skills ?? []).join(', '));
+      setProjects(initialStudent.projects ?? '');
+      setCertificationsText((initialStudent.certifications ?? []).join(', '));
+      setGithubUrl(initialStudent.githubUrl ?? '');
+      setAchievements(initialStudent.achievements ?? '');
+      setCodingAssessmentScore(initialStudent.codingAssessmentScore ?? 75);
+      setPortfolioPublic(Boolean(initialStudent.portfolioPublic));
       setLoginId(initialStudent.loginId || initialStudent.id);
-      setLoginPassword(initialStudent.loginPassword || '');
+      setNewPassword('');
     } else {
       setName('');
       setPhone('');
@@ -70,8 +92,16 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setJobSearchStatus('Active');
       setStage('Course Completed');
       setNotes('');
+      setEducation('');
+      setSkillsText('');
+      setProjects('');
+      setCertificationsText('');
+      setGithubUrl('');
+      setAchievements('');
+      setCodingAssessmentScore(75);
+      setPortfolioPublic(false);
       setLoginId(nextStudentId);
-      setLoginPassword('');
+      setNewPassword('');
     }
     setError('');
     setSaving(false);
@@ -115,8 +145,65 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       return;
     }
 
+    // Duplicate student detection (email or phone)
+    const normalizedDigits = trimmedPhone.replace(/\D/g, '');
+    const duplicate = existingStudents.find((s) => {
+      if (mode === 'edit' && s.id === currentId) return false;
+      const sameEmail = s.email.trim().toLowerCase() === trimmedEmail;
+      const otherDigits = s.phone.replace(/\D/g, '');
+      const samePhone =
+        normalizedDigits.length >= 8 &&
+        otherDigits.length >= 8 &&
+        normalizedDigits.slice(-10) === otherDigits.slice(-10);
+      return sameEmail || samePhone;
+    });
+
+    if (duplicate) {
+      setError(
+        `Duplicate student detected: ${duplicate.name} (${duplicate.id}) already uses this email or phone number.`
+      );
+      return;
+    }
+
+    const trimmedPass = newPassword.trim();
+    if (trimmedPass && trimmedPass.length < 4) {
+      setError('Student password must be at least 4 characters long.');
+      return;
+    }
+
+    const resolvedLoginId =
+      role === 'Admin' || role === 'Placement Executive'
+        ? loginId.trim() || currentId
+        : initialStudent?.loginId || currentId;
+
     setSaving(true);
     try {
+      let hasCreds = Boolean(initialStudent?.hasCredentials);
+      if ((role === 'Admin' || role === 'Placement Executive') && trimmedPass) {
+        await setStudentCredentialsApi({
+          studentId: currentId,
+          loginId: resolvedLoginId,
+          password: trimmedPass,
+        });
+        hasCreds = true;
+      }
+
+      const parsedSkills = skillsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 30);
+      const parsedCerts = certificationsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 20);
+
+      const defaultSlug = `${trimmedName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')}-${currentId.toLowerCase()}`.slice(0, 64);
+
       await onSubmit({
         id: currentId,
         name: trimmedName,
@@ -144,14 +231,19 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
         naukriCompleteness: initialStudent?.naukriCompleteness ?? 50,
         naukriUrl: initialStudent?.naukriUrl ?? '',
         naukriNotes: initialStudent?.naukriNotes ?? '',
-        loginId:
-          role === 'Admin' || role === 'Placement Executive'
-            ? loginId.trim() || currentId
-            : initialStudent?.loginId || currentId,
-        loginPassword:
-          role === 'Admin' || role === 'Placement Executive'
-            ? loginPassword.trim()
-            : initialStudent?.loginPassword || '',
+        loginId: resolvedLoginId,
+        hasCredentials: hasCreds,
+        education: education.trim(),
+        skills: parsedSkills,
+        projects: projects.trim(),
+        certifications: parsedCerts,
+        githubUrl: githubUrl.trim(),
+        achievements: achievements.trim(),
+        codingAssessmentScore: Math.min(100, Math.max(0, Number(codingAssessmentScore) || 0)),
+        mockInterviewScore: initialStudent?.mockInterviewScore,
+        atsScore: initialStudent?.atsScore,
+        portfolioPublic,
+        portfolioSlug: initialStudent?.portfolioSlug || defaultSlug,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save student.');
@@ -389,6 +481,129 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                 ))}
               </select>
             </div>
+
+            <div>
+              <label
+                htmlFor="student-education"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Education &amp; Degree
+              </label>
+              <input
+                id="student-education"
+                type="text"
+                value={education}
+                onChange={(e) => setEducation(e.target.value)}
+                placeholder="e.g. B.E. Computer Engineering (8.2 CGPA)"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="student-coding-score"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Coding Assessment Score (0-100)
+              </label>
+              <input
+                id="student-coding-score"
+                type="number"
+                min={0}
+                max={100}
+                value={codingAssessmentScore}
+                onChange={(e) => setCodingAssessmentScore(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="student-skills"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Technical Skills (comma-separated)
+              </label>
+              <input
+                id="student-skills"
+                type="text"
+                value={skillsText}
+                onChange={(e) => setSkillsText(e.target.value)}
+                placeholder="Java, Spring Boot, SQL, React, Docker"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="student-github"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                GitHub URL
+              </label>
+              <input
+                id="student-github"
+                type="url"
+                value={githubUrl}
+                onChange={(e) => setGithubUrl(e.target.value)}
+                placeholder="https://github.com/username"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="student-certs"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Certifications (comma-separated)
+              </label>
+              <input
+                id="student-certs"
+                type="text"
+                value={certificationsText}
+                onChange={(e) => setCertificationsText(e.target.value)}
+                placeholder="AWS Cloud Practitioner, ISTQB"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="student-achievements"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Achievements
+              </label>
+              <input
+                id="student-achievements"
+                type="text"
+                value={achievements}
+                onChange={(e) => setAchievements(e.target.value)}
+                placeholder="Capstone topper, Hackathon winner..."
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="student-projects"
+              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+            >
+              Key Projects
+            </label>
+            <textarea
+              id="student-projects"
+              rows={2}
+              value={projects}
+              onChange={(e) => setProjects(e.target.value)}
+              placeholder="Project title, tech stack, and measurable impact..."
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
           </div>
 
           <div>
@@ -396,11 +611,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
               htmlFor="student-notes"
               className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
             >
-              Notes
+              Placement Notes
             </label>
             <textarea
               id="student-notes"
-              rows={3}
+              rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Mock interview feedback, skills focus, or availability remarks..."
@@ -413,14 +628,14 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
                   <KeyRound className="w-4 h-4" />
-                  <span>Student Login Credentials (Admin &amp; Executive)</span>
+                  <span>Hashed Student Credentials (Admin &amp; Executive)</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     if (!loginId.trim()) setLoginId(currentId);
                     const suffix = Math.floor(100 + Math.random() * 900);
-                    setLoginPassword(`${currentId.toLowerCase()}#${suffix}`);
+                    setNewPassword(`${currentId.toLowerCase()}#${suffix}`);
                   }}
                   className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
                 >
@@ -449,20 +664,24 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                     htmlFor="student-login-password"
                     className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                   >
-                    Student Password
+                    {initialStudent?.hasCredentials ? 'Reset Password (optional)' : 'Set Password'}
                   </label>
                   <input
                     id="student-login-password"
                     type="text"
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="e.g. bs1009"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder={
+                      initialStudent?.hasCredentials
+                        ? 'Leave blank to keep existing password'
+                        : 'Min 4 characters (hashed on server)'
+                    }
                     className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Share this Login ID and Password with the student so they can log in to their profile on the front page.
+                Passwords are salted and hashed with scrypt on the backend—never stored in plaintext in the database.
               </p>
             </div>
           )}

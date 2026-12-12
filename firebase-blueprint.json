@@ -17,7 +17,7 @@
     },
     "Student": {
       "title": "Student",
-      "description": "Placement pool candidate record with 11-stage workflow, profile audits, and readiness scores.",
+      "description": "Placement pool candidate record with 11-stage workflow, profile audits, readiness scores, and portfolio consent (never stores plaintext passwords).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -62,7 +62,18 @@
         "naukriUrl": { "type": "string", "maxLength": 300 },
         "naukriNotes": { "type": "string", "maxLength": 800 },
         "loginId": { "type": "string", "maxLength": 64 },
-        "loginPassword": { "type": "string", "maxLength": 64 },
+        "hasCredentials": { "type": "boolean" },
+        "education": { "type": "string", "maxLength": 200 },
+        "skills": { "type": "array" },
+        "projects": { "type": "string", "maxLength": 1500 },
+        "certifications": { "type": "array" },
+        "githubUrl": { "type": "string", "maxLength": 300 },
+        "achievements": { "type": "string", "maxLength": 1000 },
+        "codingAssessmentScore": { "type": "number" },
+        "mockInterviewScore": { "type": "number" },
+        "atsScore": { "type": "number" },
+        "portfolioPublic": { "type": "boolean" },
+        "portfolioSlug": { "type": "string", "maxLength": 64 },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -215,20 +226,181 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "studentId", "studentName", "studentOwnerEmail", "technology", "company", "roleOffered", "packageLpa", "workLocation", "offerDate", "expectedJoiningDate", "actualJoiningDate", "offerStatus", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "JobOpening": {
+      "title": "JobOpening",
+      "description": "Placement job requisition with technical skill requirements and readiness thresholds.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "location": { "type": "string", "maxLength": 80 },
+        "packageLpa": { "type": "number" },
+        "minReadinessScore": { "type": "number" },
+        "eligibleTechnologies": { "type": "array" },
+        "requiredSkills": { "type": "array" },
+        "description": { "type": "string", "maxLength": 1500 },
+        "deadline": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Open", "Paused", "Closed"] },
+        "postedDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyName", "title", "location", "packageLpa", "minReadinessScore", "eligibleTechnologies", "requiredSkills", "description", "deadline", "status", "postedDate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ResumeAnalysisRecord": {
+      "title": "ResumeAnalysisRecord",
+      "description": "AI Resume Analyzer evaluation record for a student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "extractedTextPreview": { "type": "string", "maxLength": 1500 },
+        "atsScore": { "type": "number" },
+        "qualityScore": { "type": "number" },
+        "detectedTechnicalSkills": { "type": "array" },
+        "detectedSoftSkills": { "type": "array" },
+        "missingSkills": { "type": "array" },
+        "grammarFormattingIssues": { "type": "array" },
+        "recommendations": { "type": "array" },
+        "jobComparisonSummary": { "type": "string", "maxLength": 1000 },
+        "analyzedAt": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "fileName", "extractedTextPreview", "atsScore", "qualityScore", "detectedTechnicalSkills", "detectedSoftSkills", "missingSkills", "grammarFormattingIssues", "recommendations", "jobComparisonSummary", "analyzedAt", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MockInterviewRecord": {
+      "title": "MockInterviewRecord",
+      "description": "AI Mock Interview question, student answer, and 4-rubric evaluation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "track": { "type": "string", "enum": ["Python", "SQL", "Java", "Data Engineering", "Data Analyst", "HR Interview", "Communication Practice"] },
+        "question": { "type": "string", "maxLength": 600 },
+        "answer": { "type": "string", "maxLength": 2000 },
+        "technicalCorrectness": { "type": "number" },
+        "conceptUnderstanding": { "type": "number" },
+        "completeness": { "type": "number" },
+        "clarity": { "type": "number" },
+        "overallScore": { "type": "number" },
+        "feedback": { "type": "string", "maxLength": 1500 },
+        "correctExplanation": { "type": "string", "maxLength": 1500 },
+        "suggestedAnswer": { "type": "string", "maxLength": 1500 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "track", "question", "answer", "technicalCorrectness", "conceptUnderstanding", "completeness", "clarity", "overallScore", "feedback", "correctExplanation", "suggestedAnswer", "createdAtIso", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ReadinessWeights": {
+      "title": "ReadinessWeights",
+      "description": "Admin-configurable Placement Readiness Score weighting parameters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "technical": { "type": "number" },
+        "communication": { "type": "number" },
+        "resume": { "type": "number" },
+        "linkedin": { "type": "number" },
+        "naukri": { "type": "number" },
+        "coding": { "type": "number" },
+        "mockInterview": { "type": "number" },
+        "activity": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "technical", "communication", "resume", "linkedin", "naukri", "coding", "mockInterview", "activity", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PublicPortfolio": {
+      "title": "PublicPortfolio",
+      "description": "Consent-gated shareable digital student portfolio excluding private PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "technology": { "type": "string", "maxLength": 80 },
+        "batch": { "type": "string", "maxLength": 40 },
+        "education": { "type": "string", "maxLength": 200 },
+        "skills": { "type": "array" },
+        "projects": { "type": "string", "maxLength": 1500 },
+        "certifications": { "type": "array" },
+        "githubUrl": { "type": "string", "maxLength": 300 },
+        "linkedinUrl": { "type": "string", "maxLength": 300 },
+        "resumeUrl": { "type": "string", "maxLength": 300 },
+        "achievements": { "type": "string", "maxLength": 1000 },
+        "placementStatus": { "type": "string", "maxLength": 60 },
+        "placedCompany": { "type": "string", "maxLength": 120 },
+        "readinessScore": { "type": "number" },
+        "isPublic": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "name", "technology", "batch", "education", "skills", "projects", "certifications", "githubUrl", "linkedinUrl", "resumeUrl", "achievements", "placementStatus", "placedCompany", "readinessScore", "isPublic", "createdBy", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app notification entry for jobs, interviews, deadlines, reviews, tasks, offers, and announcements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetRole": { "type": "string", "enum": ["ALL", "Admin", "Placement Executive", "Student"] },
+        "targetStudentId": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "enum": ["New Job", "Interview", "Deadline", "Resume Review", "Improvement", "Offer", "Announcement"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 800 },
+        "isRead": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetRole", "targetStudentId", "category", "title", "message", "isRead", "createdAtIso", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable security and operations audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorRole": { "type": "string", "enum": ["Admin", "Placement Executive", "Student", "System"] },
+        "actorId": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 64 },
+        "details": { "type": "string", "maxLength": 800 },
+        "timestampIso": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorRole", "actorId", "action", "targetType", "targetId", "details", "timestampIso", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
-      "description": "User accounts and role assignments for Admin, Placement Executive, and Student."
+      "description": "User accounts and role assignments."
     },
     "/students/{studentId}": {
       "schema": { "$ref": "#/entities/Student" },
-      "description": "Master student placement pool records including Resume, LinkedIn, Naukri audits and scores."
+      "description": "Master student placement pool records."
     },
     "/improvements/{improvementId}": {
       "schema": { "$ref": "#/entities/ImprovementItem" },
-      "description": "Improvement Tracker items linked to students."
+      "description": "Improvement Tracker items."
     },
     "/activities/{activityId}": {
       "schema": { "$ref": "#/entities/JobSearchActivity" },
@@ -236,7 +408,7 @@
     },
     "/applications/{applicationId}": {
       "schema": { "$ref": "#/entities/JobApplication" },
-      "description": "Company job applications submitted by or for students."
+      "description": "Company job applications."
     },
     "/interviews/{interviewId}": {
       "schema": { "$ref": "#/entities/InterviewRecord" },
@@ -244,11 +416,39 @@
     },
     "/marketUpdates/{updateId}": {
       "schema": { "$ref": "#/entities/MarketUpdate" },
-      "description": "Job postings, walk-ins, and market updates visible to all verified institute users."
+      "description": "Job postings, walk-ins, and market updates."
     },
     "/placements/{placementId}": {
       "schema": { "$ref": "#/entities/PlacementRecord" },
       "description": "Confirmed offers, placements, and joining records."
+    },
+    "/jobOpenings/{jobId}": {
+      "schema": { "$ref": "#/entities/JobOpening" },
+      "description": "Placement job openings with required skills and readiness thresholds."
+    },
+    "/resumeAnalyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/ResumeAnalysisRecord" },
+      "description": "AI Resume Analyzer results and improvement recommendations."
+    },
+    "/mockInterviews/{mockId}": {
+      "schema": { "$ref": "#/entities/MockInterviewRecord" },
+      "description": "AI Mock Interview evaluations and score history."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ReadinessWeights" },
+      "description": "Institute configuration documents such as readiness scoring weights."
+    },
+    "/publicPortfolios/{slug}": {
+      "schema": { "$ref": "#/entities/PublicPortfolio" },
+      "description": "Consent-gated public digital portfolios without private PII."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "In-app notifications across roles."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Security and operational audit trail."
     }
   }
 }

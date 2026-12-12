@@ -179,8 +179,8 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                       </div>
                       {(role === 'Admin' || role === 'Placement Executive') && (
                         <div className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          {student.loginPassword
-                            ? `${student.loginId || student.id} / ${student.loginPassword}`
+                          {student.hasCredentials
+                            ? `${student.loginId || student.id} · Hashed`
                             : 'No password set'}
                         </div>
                       )}

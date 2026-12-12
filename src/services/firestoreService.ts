@@ -1,10 +1,12 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
+  getDoc,
+  limit,
   onSnapshot,
   query,
-  limit,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -13,12 +15,20 @@ import {
 import { signInAnonymously } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  AuditLogEntry,
+  DEFAULT_READINESS_WEIGHTS,
   ImprovementItem,
   InterviewRecord,
   JobApplication,
+  JobOpening,
   JobSearchActivity,
   MarketUpdate,
+  MockInterviewRecord,
+  NotificationItem,
   PlacementRecord,
+  PublicPortfolio,
+  ReadinessWeights,
+  ResumeAnalysisRecord,
   SCHEMA_LIMITS,
   Student,
 } from '../types/placement';
@@ -27,21 +37,32 @@ import {
   SEED_APPLICATIONS,
   SEED_IMPROVEMENTS,
   SEED_INTERVIEWS,
+  SEED_JOB_OPENINGS,
   SEED_MARKET_UPDATES,
+  SEED_MOCK_INTERVIEWS,
+  SEED_NOTIFICATIONS,
   SEED_PLACEMENTS,
+  SEED_RESUME_ANALYSES,
   SEED_STUDENTS,
 } from '../data/seedData';
 
 export type PersistenceMode = 'firestore' | 'local';
 
-type CollectionKey =
+export type CollectionKey =
   | 'students'
   | 'improvements'
   | 'activities'
   | 'applications'
   | 'interviews'
   | 'marketUpdates'
-  | 'placements';
+  | 'placements'
+  | 'jobOpenings'
+  | 'resumeAnalyses'
+  | 'mockInterviews'
+  | 'settings'
+  | 'publicPortfolios'
+  | 'notifications'
+  | 'auditLogs';
 
 interface LocalDatabaseState {
   students: Student[];
@@ -51,6 +72,13 @@ interface LocalDatabaseState {
   interviews: InterviewRecord[];
   marketUpdates: MarketUpdate[];
   placements: PlacementRecord[];
+  jobOpenings: JobOpening[];
+  resumeAnalyses: ResumeAnalysisRecord[];
+  mockInterviews: MockInterviewRecord[];
+  settings: ReadinessWeights[];
+  publicPortfolios: PublicPortfolio[];
+  notifications: NotificationItem[];
+  auditLogs: AuditLogEntry[];
 }
 
 const LOCAL_DB_STORAGE_KEY = 'bug_spotter_db_v2';
@@ -64,7 +92,36 @@ const localListeners: Record<CollectionKey, Set<(items: any[]) => void>> = {
   interviews: new Set(),
   marketUpdates: new Set(),
   placements: new Set(),
+  jobOpenings: new Set(),
+  resumeAnalyses: new Set(),
+  mockInterviews: new Set(),
+  settings: new Set(),
+  publicPortfolios: new Set(),
+  notifications: new Set(),
+  auditLogs: new Set(),
 };
+
+function buildInitialPortfolios(): PublicPortfolio[] {
+  return SEED_STUDENTS.filter((s) => s.portfolioPublic && s.portfolioSlug).map((s) => ({
+    id: s.portfolioSlug!,
+    studentId: s.id,
+    name: s.name,
+    technology: s.technology,
+    batch: s.batch,
+    education: s.education ?? '',
+    skills: s.skills ?? [],
+    projects: s.projects ?? '',
+    certifications: s.certifications ?? [],
+    githubUrl: s.githubUrl ?? '',
+    linkedinUrl: s.linkedinUrl ?? '',
+    resumeUrl: s.resumeUrl ?? '',
+    achievements: s.achievements ?? '',
+    placementStatus: s.stage,
+    placedCompany: '',
+    readinessScore: Math.round((s.technicalScore + s.communicationScore + s.resumeScore) / 3),
+    isPublic: true,
+  }));
+}
 
 function createInitialLocalState(): LocalDatabaseState {
   return {
@@ -75,6 +132,13 @@ function createInitialLocalState(): LocalDatabaseState {
     interviews: [...SEED_INTERVIEWS],
     marketUpdates: [...SEED_MARKET_UPDATES],
     placements: [...SEED_PLACEMENTS],
+    jobOpenings: [...SEED_JOB_OPENINGS],
+    resumeAnalyses: [...SEED_RESUME_ANALYSES],
+    mockInterviews: [...SEED_MOCK_INTERVIEWS],
+    settings: [{ ...DEFAULT_READINESS_WEIGHTS }],
+    publicPortfolios: buildInitialPortfolios(),
+    notifications: [...SEED_NOTIFICATIONS],
+    auditLogs: [],
   };
 }
 
@@ -87,10 +151,28 @@ function readLocalDb(): LocalDatabaseState {
         students: Array.isArray(parsed.students)
           ? parsed.students.map((st) => {
               const seedMatch = SEED_STUDENTS.find((seed) => seed.id === st.id);
+              const { loginPassword: _legacyPass, ...rest } = st as Student & {
+                loginPassword?: string;
+              };
               return {
-                ...st,
+                ...rest,
                 loginId: st.loginId ?? seedMatch?.loginId ?? st.id,
-                loginPassword: st.loginPassword ?? seedMatch?.loginPassword ?? '',
+                hasCredentials: st.hasCredentials ?? seedMatch?.hasCredentials ?? Boolean(st.loginId),
+                education: st.education ?? seedMatch?.education ?? '',
+                skills: Array.isArray(st.skills) ? st.skills : seedMatch?.skills ?? [],
+                projects: st.projects ?? seedMatch?.projects ?? '',
+                certifications: Array.isArray(st.certifications)
+                  ? st.certifications
+                  : seedMatch?.certifications ?? [],
+                githubUrl: st.githubUrl ?? seedMatch?.githubUrl ?? '',
+                achievements: st.achievements ?? seedMatch?.achievements ?? '',
+                codingAssessmentScore:
+                  st.codingAssessmentScore ?? seedMatch?.codingAssessmentScore,
+                mockInterviewScore: st.mockInterviewScore ?? seedMatch?.mockInterviewScore,
+                atsScore: st.atsScore ?? seedMatch?.atsScore,
+                portfolioPublic: st.portfolioPublic ?? seedMatch?.portfolioPublic ?? false,
+                portfolioSlug:
+                  st.portfolioSlug ?? seedMatch?.portfolioSlug ?? st.id.toLowerCase(),
               };
             })
           : [...SEED_STUDENTS],
@@ -112,6 +194,26 @@ function readLocalDb(): LocalDatabaseState {
         placements: Array.isArray(parsed.placements)
           ? parsed.placements
           : [...SEED_PLACEMENTS],
+        jobOpenings: Array.isArray(parsed.jobOpenings)
+          ? parsed.jobOpenings
+          : [...SEED_JOB_OPENINGS],
+        resumeAnalyses: Array.isArray(parsed.resumeAnalyses)
+          ? parsed.resumeAnalyses
+          : [...SEED_RESUME_ANALYSES],
+        mockInterviews: Array.isArray(parsed.mockInterviews)
+          ? parsed.mockInterviews
+          : [...SEED_MOCK_INTERVIEWS],
+        settings:
+          Array.isArray(parsed.settings) && parsed.settings.length > 0
+            ? parsed.settings
+            : [{ ...DEFAULT_READINESS_WEIGHTS }],
+        publicPortfolios: Array.isArray(parsed.publicPortfolios)
+          ? parsed.publicPortfolios
+          : buildInitialPortfolios(),
+        notifications: Array.isArray(parsed.notifications)
+          ? parsed.notifications
+          : [...SEED_NOTIFICATIONS],
+        auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       };
     }
     const initial = createInitialLocalState();
@@ -164,6 +266,14 @@ function clampNumber(value: number | undefined, min: number, max: number): numbe
   return Math.min(max, Math.max(min, num));
 }
 
+function clampStringList(items: string[] | undefined, maxItems: number, maxLen = 60): string[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .map((item) => clampString(String(item), maxLen))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
 export function subscribeCollection<T extends { id: string }>(
   collectionName: CollectionKey,
   onData: (items: T[]) => void
@@ -197,7 +307,7 @@ export function subscribeCollection<T extends { id: string }>(
 
 function sanitizeStudentPayload(student: Student): Student {
   const cleanEmail = clampString(student.email, SCHEMA_LIMITS.EMAIL_MAX).toLowerCase();
-  return {
+  const payload: Student = {
     id: clampString(student.id, 32),
     name: clampString(student.name, SCHEMA_LIMITS.NAME_MAX),
     phone: clampString(student.phone, SCHEMA_LIMITS.PHONE_MAX),
@@ -228,15 +338,41 @@ function sanitizeStudentPayload(student: Student): Student {
     naukriUrl: clampString(student.naukriUrl, SCHEMA_LIMITS.URL_MAX),
     naukriNotes: clampString(student.naukriNotes, SCHEMA_LIMITS.SHORT_NOTES_MAX),
     loginId: clampString(student.loginId || student.id, 64),
-    loginPassword: clampString(student.loginPassword, 64),
+    hasCredentials: Boolean(student.hasCredentials),
+    education: clampString(student.education, 200),
+    skills: clampStringList(student.skills, 30, 50),
+    projects: clampString(student.projects, 1500),
+    certifications: clampStringList(student.certifications, 20, 80),
+    githubUrl: clampString(student.githubUrl, SCHEMA_LIMITS.URL_MAX),
+    achievements: clampString(student.achievements, 1000),
+    portfolioPublic: Boolean(student.portfolioPublic),
+    portfolioSlug: clampString(
+      student.portfolioSlug || student.id.toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
+      64
+    ),
   };
+
+  if (typeof student.codingAssessmentScore === 'number') {
+    payload.codingAssessmentScore = clampNumber(student.codingAssessmentScore, 0, 100);
+  }
+  if (typeof student.mockInterviewScore === 'number') {
+    payload.mockInterviewScore = clampNumber(student.mockInterviewScore, 0, 100);
+  }
+  if (typeof student.atsScore === 'number') {
+    payload.atsScore = clampNumber(student.atsScore, 0, 100);
+  }
+
+  return payload;
 }
 
 export async function createStudentRecord(student: Student, uid: string): Promise<void> {
   const clean = sanitizeStudentPayload(student);
   if (activeMode === 'local') {
     const dbState = readLocalDb();
-    dbState.students = [...dbState.students.filter((s) => s.id !== clean.id), { ...clean, createdBy: uid }];
+    dbState.students = [
+      ...dbState.students.filter((s) => s.id !== clean.id),
+      { ...clean, createdBy: uid },
+    ];
     writeLocalDb(dbState);
     notifyLocalCollection('students', dbState);
     return;
@@ -272,6 +408,7 @@ export async function updateStudentRecord(student: Student): Promise<void> {
     const { id: _id, ...mutableFields } = clean;
     await updateDoc(doc(db, 'students', clean.id), {
       ...mutableFields,
+      loginPassword: deleteField(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -304,7 +441,10 @@ export async function createImprovementRecord(
     id: clampString(item.id, 64),
     studentId: clampString(item.studentId, 32),
     studentName: clampString(item.studentName, SCHEMA_LIMITS.NAME_MAX),
-    studentOwnerEmail: clampString(item.studentOwnerEmail, SCHEMA_LIMITS.EMAIL_MAX).toLowerCase(),
+    studentOwnerEmail: clampString(
+      item.studentOwnerEmail,
+      SCHEMA_LIMITS.EMAIL_MAX
+    ).toLowerCase(),
     category: item.category,
     priority: item.priority,
     title: clampString(item.title, SCHEMA_LIMITS.TITLE_MAX),
@@ -772,6 +912,426 @@ export async function updatePlacementRecord(record: PlacementRecord): Promise<vo
   }
 }
 
+// ==================== JOB OPENINGS ====================
+
+export async function createJobOpeningRecord(
+  job: JobOpening,
+  uid: string
+): Promise<void> {
+  const clean: JobOpening = {
+    id: clampString(job.id, 64),
+    companyName: clampString(job.companyName, 120),
+    title: clampString(job.title, 160),
+    location: clampString(job.location, 80),
+    packageLpa: clampNumber(job.packageLpa, 0, 200),
+    minReadinessScore: clampNumber(job.minReadinessScore, 0, 100),
+    eligibleTechnologies: clampStringList(job.eligibleTechnologies, 15, 80),
+    requiredSkills: clampStringList(job.requiredSkills, 25, 60),
+    description: clampString(job.description, 1500),
+    deadline: clampString(job.deadline, 20),
+    status: job.status,
+    postedDate: clampString(job.postedDate, 20),
+  };
+
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    dbState.jobOpenings = [
+      ...dbState.jobOpenings.filter((j) => j.id !== clean.id),
+      { ...clean, createdBy: uid },
+    ];
+    writeLocalDb(dbState);
+    notifyLocalCollection('jobOpenings', dbState);
+    return;
+  }
+
+  const path = `jobOpenings/${clean.id}`;
+  try {
+    await setDoc(doc(db, 'jobOpenings', clean.id), {
+      ...clean,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateJobOpeningRecord(job: JobOpening): Promise<void> {
+  const cleanFields = {
+    companyName: clampString(job.companyName, 120),
+    title: clampString(job.title, 160),
+    location: clampString(job.location, 80),
+    packageLpa: clampNumber(job.packageLpa, 0, 200),
+    minReadinessScore: clampNumber(job.minReadinessScore, 0, 100),
+    eligibleTechnologies: clampStringList(job.eligibleTechnologies, 15, 80),
+    requiredSkills: clampStringList(job.requiredSkills, 25, 60),
+    description: clampString(job.description, 1500),
+    deadline: clampString(job.deadline, 20),
+    status: job.status,
+  };
+
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    dbState.jobOpenings = dbState.jobOpenings.map((j) =>
+      j.id === job.id ? { ...j, ...cleanFields } : j
+    );
+    writeLocalDb(dbState);
+    notifyLocalCollection('jobOpenings', dbState);
+    return;
+  }
+
+  const path = `jobOpenings/${job.id}`;
+  try {
+    await updateDoc(doc(db, 'jobOpenings', job.id), {
+      ...cleanFields,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ==================== AI RECORDS (RESUME & MOCK INTERVIEW) ====================
+
+export async function createResumeAnalysisRecord(
+  record: ResumeAnalysisRecord,
+  uid: string
+): Promise<void> {
+  const clean: ResumeAnalysisRecord = {
+    id: clampString(record.id, 64),
+    studentId: clampString(record.studentId, 32),
+    studentName: clampString(record.studentName, 120),
+    fileName: clampString(record.fileName, 160),
+    extractedTextPreview: clampString(record.extractedTextPreview, 1500),
+    atsScore: clampNumber(record.atsScore, 0, 100),
+    qualityScore: clampNumber(record.qualityScore, 0, 100),
+    detectedTechnicalSkills: clampStringList(record.detectedTechnicalSkills, 30, 60),
+    detectedSoftSkills: clampStringList(record.detectedSoftSkills, 20, 60),
+    missingSkills: clampStringList(record.missingSkills, 30, 60),
+    grammarFormattingIssues: clampStringList(record.grammarFormattingIssues, 20, 240),
+    recommendations: clampStringList(record.recommendations, 20, 300),
+    jobComparisonSummary: clampString(record.jobComparisonSummary, 1000),
+    analyzedAt: clampString(record.analyzedAt, 40),
+  };
+
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    dbState.resumeAnalyses = [{ ...clean, createdBy: uid }, ...dbState.resumeAnalyses];
+    writeLocalDb(dbState);
+    notifyLocalCollection('resumeAnalyses', dbState);
+    return;
+  }
+
+  const path = `resumeAnalyses/${clean.id}`;
+  try {
+    await setDoc(doc(db, 'resumeAnalyses', clean.id), {
+      ...clean,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createMockInterviewRecord(
+  record: MockInterviewRecord,
+  uid: string
+): Promise<void> {
+  const clean: MockInterviewRecord = {
+    id: clampString(record.id, 64),
+    studentId: clampString(record.studentId, 32),
+    studentName: clampString(record.studentName, 120),
+    track: record.track,
+    question: clampString(record.question, 600),
+    answer: clampString(record.answer, 2000),
+    technicalCorrectness: clampNumber(record.technicalCorrectness, 0, 100),
+    conceptUnderstanding: clampNumber(record.conceptUnderstanding, 0, 100),
+    completeness: clampNumber(record.completeness, 0, 100),
+    clarity: clampNumber(record.clarity, 0, 100),
+    overallScore: clampNumber(record.overallScore, 0, 100),
+    feedback: clampString(record.feedback, 1500),
+    correctExplanation: clampString(record.correctExplanation, 1500),
+    suggestedAnswer: clampString(record.suggestedAnswer, 1500),
+    createdAtIso: clampString(record.createdAtIso, 40),
+  };
+
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    dbState.mockInterviews = [{ ...clean, createdBy: uid }, ...dbState.mockInterviews];
+    writeLocalDb(dbState);
+    notifyLocalCollection('mockInterviews', dbState);
+    return;
+  }
+
+  const path = `mockInterviews/${clean.id}`;
+  try {
+    await setDoc(doc(db, 'mockInterviews', clean.id), {
+      ...clean,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+// ==================== SETTINGS, PORTFOLIOS, NOTIFICATIONS, AUDIT ====================
+
+export async function saveReadinessWeights(
+  weights: ReadinessWeights,
+  uid: string
+): Promise<void> {
+  const clean: ReadinessWeights = {
+    id: 'readiness_weights',
+    technical: clampNumber(weights.technical, 0, 100),
+    communication: clampNumber(weights.communication, 0, 100),
+    resume: clampNumber(weights.resume, 0, 100),
+    linkedin: clampNumber(weights.linkedin, 0, 100),
+    naukri: clampNumber(weights.naukri, 0, 100),
+    coding: clampNumber(weights.coding, 0, 100),
+    mockInterview: clampNumber(weights.mockInterview, 0, 100),
+    activity: clampNumber(weights.activity, 0, 100),
+    updatedBy: clampString(weights.updatedBy || 'Admin', 120),
+  };
+
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    dbState.settings = [clean];
+    writeLocalDb(dbState);
+    notifyLocalCollection('settings', dbState);
+    return;
+  }
+
+  const path = 'settings/readiness_weights';
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'readiness_weights'));
+    if (snap.exists()) {
+      await updateDoc(doc(db, 'settings', 'readiness_weights'), {
+        technical: clean.technical,
+        communication: clean.communication,
+        resume: clean.resume,
+        linkedin: clean.linkedin,
+        naukri: clean.naukri,
+        coding: clean.coding,
+        mockInterview: clean.mockInterview,
+        activity: clean.activity,
+        updatedBy: clean.updatedBy ?? 'Admin',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'settings', 'readiness_weights'), {
+        ...clean,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncPublicPortfolio(
+  portfolio: PublicPortfolio,
+  uid: string
+): Promise<void> {
+  const slug = clampString(portfolio.id, 64).replace(/[^a-zA-Z0-9_-]/g, '-');
+  const clean: PublicPortfolio = {
+    id: slug,
+    studentId: clampString(portfolio.studentId, 32),
+    name: clampString(portfolio.name, 120),
+    technology: clampString(portfolio.technology, 80),
+    batch: clampString(portfolio.batch, 40),
+    education: clampString(portfolio.education, 200),
+    skills: clampStringList(portfolio.skills, 30, 50),
+    projects: clampString(portfolio.projects, 1500),
+    certifications: clampStringList(portfolio.certifications, 20, 80),
+    githubUrl: clampString(portfolio.githubUrl, 300),
+    linkedinUrl: clampString(portfolio.linkedinUrl, 300),
+    resumeUrl: clampString(portfolio.resumeUrl, 300),
+    achievements: clampString(portfolio.achievements, 1000),
+    placementStatus: portfolio.placementStatus,
+    placedCompany: clampString(portfolio.placedCompany, 120),
+    readinessScore: clampNumber(portfolio.readinessScore, 0, 100),
+    isPublic: Boolean(portfolio.isPublic),
+  };
+
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    const exists = dbState.publicPortfolios.some((p) => p.id === clean.id);
+    dbState.publicPortfolios = exists
+      ? dbState.publicPortfolios.map((p) => (p.id === clean.id ? { ...p, ...clean } : p))
+      : [...dbState.publicPortfolios, { ...clean, createdBy: uid }];
+    writeLocalDb(dbState);
+    notifyLocalCollection('publicPortfolios', dbState);
+    return;
+  }
+
+  const path = `publicPortfolios/${clean.id}`;
+  try {
+    const snap = await getDoc(doc(db, 'publicPortfolios', clean.id));
+    if (snap.exists()) {
+      const { id: _id, studentId: _sid, ...mutable } = clean;
+      await updateDoc(doc(db, 'publicPortfolios', clean.id), {
+        ...mutable,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'publicPortfolios', clean.id), {
+        ...clean,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function getPublicPortfolioBySlug(slug: string): Promise<PublicPortfolio | null> {
+  const cleanSlug = clampString(slug, 64);
+  if (!cleanSlug || !/^[a-zA-Z0-9_-]+$/.test(cleanSlug)) return null;
+
+  try {
+    const snap = await getDoc(doc(db, 'publicPortfolios', cleanSlug));
+    if (snap.exists()) {
+      const data = snap.data() as PublicPortfolio;
+      return data.isPublic ? data : null;
+    }
+  } catch {
+    // Fall back to local storage lookup if Firestore read fails
+  }
+
+  const local = readLocalDb().publicPortfolios.find(
+    (p) => p.id === cleanSlug && p.isPublic
+  );
+  return local ?? null;
+}
+
+export async function createNotificationRecord(
+  item: NotificationItem,
+  uid: string
+): Promise<void> {
+  const clean: NotificationItem = {
+    id: clampString(item.id, 64),
+    targetRole: item.targetRole,
+    targetStudentId: clampString(item.targetStudentId, 32),
+    category: item.category,
+    title: clampString(item.title, 160),
+    message: clampString(item.message, 800),
+    isRead: Boolean(item.isRead),
+    createdAtIso: clampString(item.createdAtIso || new Date().toISOString(), 40),
+  };
+
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    dbState.notifications = [{ ...clean, createdBy: uid }, ...dbState.notifications];
+    writeLocalDb(dbState);
+    notifyLocalCollection('notifications', dbState);
+    return;
+  }
+
+  const path = `notifications/${clean.id}`;
+  try {
+    await setDoc(doc(db, 'notifications', clean.id), {
+      ...clean,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking notification error
+  }
+}
+
+export async function markNotificationRead(id: string, isRead = true): Promise<void> {
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    dbState.notifications = dbState.notifications.map((n) =>
+      n.id === id ? { ...n, isRead } : n
+    );
+    writeLocalDb(dbState);
+    notifyLocalCollection('notifications', dbState);
+    return;
+  }
+
+  try {
+    await updateDoc(doc(db, 'notifications', id), {
+      isRead,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore permission or missing doc errors
+  }
+}
+
+export async function markAllNotificationsRead(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  if (activeMode === 'local') {
+    const idSet = new Set(ids);
+    const dbState = readLocalDb();
+    dbState.notifications = dbState.notifications.map((n) =>
+      idSet.has(n.id) ? { ...n, isRead: true } : n
+    );
+    writeLocalDb(dbState);
+    notifyLocalCollection('notifications', dbState);
+    return;
+  }
+
+  try {
+    const batch = writeBatch(db);
+    for (const id of ids.slice(0, 50)) {
+      batch.update(doc(db, 'notifications', id), {
+        isRead: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch {
+    // Ignore batch notification errors
+  }
+}
+
+export async function createAuditLogEntry(
+  entry: AuditLogEntry,
+  uid: string
+): Promise<void> {
+  const clean: AuditLogEntry = {
+    id: clampString(entry.id, 64),
+    actorRole: entry.actorRole,
+    actorId: clampString(entry.actorId, 120),
+    action: clampString(entry.action, 120),
+    targetType: clampString(entry.targetType, 60),
+    targetId: clampString(entry.targetId, 64),
+    details: clampString(entry.details, 800),
+    timestampIso: clampString(entry.timestampIso || new Date().toISOString(), 40),
+  };
+
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    dbState.auditLogs = [{ ...clean, createdBy: uid }, ...dbState.auditLogs].slice(0, 200);
+    writeLocalDb(dbState);
+    notifyLocalCollection('auditLogs', dbState);
+    return;
+  }
+
+  try {
+    await setDoc(doc(db, 'auditLogs', clean.id), {
+      ...clean,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking audit log write
+  }
+}
+
 export async function seedCollectionBatch(
   uid: string,
   payload: {
@@ -782,8 +1342,18 @@ export async function seedCollectionBatch(
     interviews: InterviewRecord[];
     marketUpdates: MarketUpdate[];
     placements: PlacementRecord[];
+    jobOpenings?: JobOpening[];
+    resumeAnalyses?: ResumeAnalysisRecord[];
+    mockInterviews?: MockInterviewRecord[];
+    notifications?: NotificationItem[];
   }
 ): Promise<void> {
+  const jobOpenings = payload.jobOpenings ?? SEED_JOB_OPENINGS;
+  const resumeAnalyses = payload.resumeAnalyses ?? SEED_RESUME_ANALYSES;
+  const mockInterviews = payload.mockInterviews ?? SEED_MOCK_INTERVIEWS;
+  const notifications = payload.notifications ?? SEED_NOTIFICATIONS;
+  const portfolios = buildInitialPortfolios();
+
   if (activeMode === 'local') {
     const nextState: LocalDatabaseState = {
       students: payload.students.map((s) => ({ ...sanitizeStudentPayload(s), createdBy: uid })),
@@ -793,6 +1363,13 @@ export async function seedCollectionBatch(
       interviews: payload.interviews.map((i) => ({ ...i, createdBy: uid })),
       marketUpdates: payload.marketUpdates.map((m) => ({ ...m, createdBy: uid })),
       placements: payload.placements.map((p) => ({ ...p, createdBy: uid })),
+      jobOpenings: jobOpenings.map((j) => ({ ...j, createdBy: uid })),
+      resumeAnalyses: resumeAnalyses.map((r) => ({ ...r, createdBy: uid })),
+      mockInterviews: mockInterviews.map((m) => ({ ...m, createdBy: uid })),
+      settings: [{ ...DEFAULT_READINESS_WEIGHTS, createdBy: uid }],
+      publicPortfolios: portfolios.map((p) => ({ ...p, createdBy: uid })),
+      notifications: notifications.map((n) => ({ ...n, createdBy: uid })),
+      auditLogs: [],
     };
     writeLocalDb(nextState);
     (Object.keys(localListeners) as CollectionKey[]).forEach((key) => {
@@ -862,6 +1439,58 @@ export async function seedCollectionBatch(
     for (const pl of payload.placements) {
       batch.set(doc(db, 'placements', pl.id), {
         ...pl,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const job of jobOpenings) {
+      batch.set(doc(db, 'jobOpenings', job.id), {
+        ...job,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const res of resumeAnalyses) {
+      batch.set(doc(db, 'resumeAnalyses', res.id), {
+        ...res,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const mock of mockInterviews) {
+      batch.set(doc(db, 'mockInterviews', mock.id), {
+        ...mock,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'settings', 'readiness_weights'), {
+      ...DEFAULT_READINESS_WEIGHTS,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const pf of portfolios) {
+      batch.set(doc(db, 'publicPortfolios', pf.id), {
+        ...pf,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const nt of notifications) {
+      batch.set(doc(db, 'notifications', nt.id), {
+        ...nt,
         createdBy: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),

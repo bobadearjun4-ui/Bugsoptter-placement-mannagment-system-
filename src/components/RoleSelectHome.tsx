@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Briefcase,
@@ -6,15 +6,23 @@ import {
   EyeOff,
   GraduationCap,
   KeyRound,
+  Lock,
   Moon,
   ShieldCheck,
   Sun,
 } from 'lucide-react';
+import { signInWithPopup } from 'firebase/auth';
+import { auth, googleProvider } from '../firebase';
 import { Student } from '../types/placement';
+import {
+  fetchServerAuthStatus,
+  staffLoginApi,
+  studentLoginApi,
+} from '../services/apiClient';
 
 interface RoleSelectHomeProps {
   students: Student[];
-  onEnterRole: (role: 'Admin' | 'Placement Executive') => void;
+  onEnterRole: (role: 'Admin' | 'Placement Executive', actorId?: string) => void;
   onStudentLogin: (student: Student) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -27,20 +35,86 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
   theme,
   onToggleTheme,
 }) => {
+  const [adminPasscodeRequired, setAdminPasscodeRequired] = useState(false);
+  const [adminPasscode, setAdminPasscode] = useState('');
+  const [adminError, setAdminError] = useState('');
+  const [adminLoading, setAdminLoading] = useState(false);
+
+  const [execLoading, setExecLoading] = useState(false);
+  const [execError, setExecError] = useState('');
+
+  // Student Login
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [studentLoading, setStudentLoading] = useState(false);
+
+  useEffect(() => {
+    fetchServerAuthStatus()
+      .then((res) => setAdminPasscodeRequired(res.adminPasscodeRequired))
+      .catch(() => setAdminPasscodeRequired(false));
+  }, []);
 
   const demoStudent = students.find(
-    (s) =>
-      (s.loginId?.toUpperCase() === 'BS1001' || s.id === 'BS1001') &&
-      s.loginPassword === 'bs1001'
+    (s) => s.loginId?.toUpperCase() === 'BS1001' || s.id === 'BS1001'
   );
 
-  const handleStudentSubmit = (e: React.FormEvent) => {
+  const handleAdminEnter = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setAdminError('');
+    setAdminLoading(true);
+    try {
+      const res = await staffLoginApi({
+        role: 'Admin',
+        passcode: adminPasscode.trim() || undefined,
+      });
+      onEnterRole('Admin', res.actorId);
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Unable to enter Admin console.');
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
+  const handleGoogleAdmin = async () => {
+    setAdminError('');
+    setAdminLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const res = await staffLoginApi({
+        role: 'Admin',
+        passcode: adminPasscode.trim() || undefined,
+        googleEmail: cred.user.email ?? undefined,
+      });
+      onEnterRole('Admin', res.actorId);
+    } catch (err) {
+      setAdminError(
+        err instanceof Error
+          ? err.message
+          : 'Google sign-in failed. You can enter with Admin passcode instead.'
+      );
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
+  const handleExecEnter = async () => {
+    setExecError('');
+    setExecLoading(true);
+    try {
+      const res = await staffLoginApi({ role: 'Placement Executive' });
+      onEnterRole('Placement Executive', res.actorId);
+    } catch (err) {
+      setExecError(err instanceof Error ? err.message : 'Unable to sign in as Executive.');
+    } finally {
+      setExecLoading(false);
+    }
+  };
+
+  const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const normalizedId = loginId.trim().toLowerCase();
+    const enteredId = loginId.trim();
     const enteredPassword = password.trim();
 
     if (students.length === 0) {
@@ -50,37 +124,40 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
       return;
     }
 
-    if (!normalizedId || !enteredPassword) {
+    if (!enteredId || !enteredPassword) {
       setLoginError('Please enter both your Student Login ID and Password.');
       return;
     }
 
-    const matched = students.find(
-      (s) =>
-        s.loginId?.trim().toLowerCase() === normalizedId ||
-        s.id.trim().toLowerCase() === normalizedId
-    );
-
-    if (!matched) {
-      setLoginError('Student Login ID not found. Please check with your Admin or Placement Executive.');
-      return;
-    }
-
-    const storedPassword = (matched.loginPassword ?? '').trim();
-    if (!storedPassword) {
-      setLoginError(
-        'No password has been set for this student yet. Ask your Admin or Placement Executive to create your login password.'
-      );
-      return;
-    }
-
-    if (storedPassword !== enteredPassword) {
-      setLoginError('Incorrect password. Please verify your credentials with your Admin or Placement Executive.');
-      return;
-    }
-
+    setStudentLoading(true);
     setLoginError('');
-    onStudentLogin(matched);
+    try {
+      const authRes = await studentLoginApi({
+        loginId: enteredId,
+        password: enteredPassword,
+      });
+
+      const matched = students.find(
+        (s) =>
+          s.id === authRes.studentId ||
+          s.loginId?.trim().toLowerCase() === enteredId.toLowerCase()
+      );
+
+      if (!matched) {
+        setLoginError('Student profile not found in the active placement pool.');
+        return;
+      }
+
+      onStudentLogin(matched);
+    } catch (err) {
+      setLoginError(
+        err instanceof Error
+          ? err.message
+          : 'Invalid Student Login ID or Password. Please verify with your Admin or Placement Executive.'
+      );
+    } finally {
+      setStudentLoading(false);
+    }
   };
 
   return (
@@ -98,7 +175,7 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
               Bug Spotter
             </span>
             <span className="text-xs text-slate-500 dark:text-slate-400 block">
-              Placement Management System
+              AI-Powered Smart Placement &amp; Career Intelligence System
             </span>
           </div>
         </div>
@@ -120,13 +197,16 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
               Select Your Role to Continue
             </h1>
             <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400">
-              Choose Admin or Placement Executive for team workspace access, or sign in as a Student using your assigned credentials.
+              Choose Admin or Placement Executive for institute operations, or sign in as a Student using your assigned Login ID and Password.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {/* Admin Card */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* 1. Admin Card */}
+            <form
+              onSubmit={handleAdminEnter}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-5"
+            >
               <div>
                 <div className="w-10 h-10 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-4">
                   <ShieldCheck className="w-5 h-5" />
@@ -135,22 +215,66 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
                   Admin
                 </h2>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Full institute control across all 12 modules: assign placement executives, create student login IDs and passwords, and manage or delete records.
+                  Full access across all placement modules: manage students, configure readiness weights, inspect audit logs, assign executives, and manage records.
                 </p>
+
+                {adminPasscodeRequired && (
+                  <div className="mt-4">
+                    <label
+                      htmlFor="admin-passcode-input"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      Admin Passcode
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="admin-passcode-input"
+                        type="password"
+                        value={adminPasscode}
+                        onChange={(e) => {
+                          setAdminPasscode(e.target.value);
+                          setAdminError('');
+                        }}
+                        placeholder="Enter admin passcode"
+                        className="w-full pl-8 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {adminError && (
+                  <div
+                    role="alert"
+                    className="mt-3 px-3 py-2 text-xs rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
+                  >
+                    {adminError}
+                  </div>
+                )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => onEnterRole('Admin')}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
-              >
-                <span>Enter as Admin</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={adminLoading}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white transition-colors"
+                >
+                  <span>{adminLoading ? 'Signing in...' : 'Enter as Admin'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGoogleAdmin}
+                  disabled={adminLoading}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <span>Sign in with Google (Admin)</span>
+                </button>
+              </div>
+            </form>
 
-            {/* Placement Executive Card */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-6">
+            {/* 2. Placement Executive Card */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-5">
               <div>
                 <div className="w-10 h-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mb-4">
                   <Briefcase className="w-5 h-5" />
@@ -159,21 +283,31 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
                   Placement Executive
                 </h2>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Add and assign students, create student login IDs and passwords, conduct Resume/LinkedIn/Naukri audits, and schedule interviews.
+                  Add and assign students, issue hashed student credentials, conduct Resume/LinkedIn/Naukri audits, run AI prep tools, and track interviews.
                 </p>
+
+                {execError && (
+                  <div
+                    role="alert"
+                    className="mt-3 px-3 py-2 text-xs rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
+                  >
+                    {execError}
+                  </div>
+                )}
               </div>
 
               <button
                 type="button"
-                onClick={() => onEnterRole('Placement Executive')}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white text-white dark:text-slate-900 transition-colors"
+                onClick={handleExecEnter}
+                disabled={execLoading}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-60 text-white dark:text-slate-900 transition-colors"
               >
-                <span>Enter as Executive</span>
+                <span>{execLoading ? 'Signing in...' : 'Enter as Executive'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Student Login Card */}
+            {/* 3. Student Login Card */}
             <form
               onSubmit={handleStudentSubmit}
               className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-5"
@@ -186,7 +320,7 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
                   Student
                 </h2>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Log in with the Student ID and Password provided by your Admin or Placement Executive to view your personal placement profile.
+                  Sign in securely to view your profile, AI Resume Analyzer, AI Mock Interviews, Skill Gap roadmap, AI Career Mentor, and public portfolio.
                 </p>
 
                 <div className="mt-4 space-y-3">
@@ -269,9 +403,10 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
 
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 transition-colors"
+                disabled={studentLoading}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-900 dark:text-slate-100 transition-colors"
               >
-                <span>Login to My Profile</span>
+                <span>{studentLoading ? 'Verifying...' : 'Login to My Profile'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
