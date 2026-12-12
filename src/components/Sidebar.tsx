@@ -14,6 +14,7 @@ import {
   BarChart3,
   Sun,
   Moon,
+  LogOut,
   X,
 } from 'lucide-react';
 import { MODULES, Student, UserRole } from '../types/placement';
@@ -22,10 +23,8 @@ interface SidebarProps {
   activeModuleId: number;
   onSelectModule: (id: number) => void;
   role: UserRole;
-  onChangeRole: (role: UserRole) => void;
-  students: Student[];
-  selectedStudentId: string;
-  onChangeSelectedStudentId: (id: string) => void;
+  activeStudent?: Student;
+  onLogout: () => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   mobileOpen: boolean;
@@ -51,10 +50,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeModuleId,
   onSelectModule,
   role,
-  onChangeRole,
-  students,
-  selectedStudentId,
-  onChangeSelectedStudentId,
+  activeStudent,
+  onLogout,
   theme,
   onToggleTheme,
   mobileOpen,
@@ -132,48 +129,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-        <div className="space-y-1.5">
-          <label
-            htmlFor="active-role-select"
-            className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 px-0.5"
-          >
-            Active Role
-          </label>
-          <select
-            id="active-role-select"
-            value={role}
-            onChange={(e) => onChangeRole(e.target.value as UserRole)}
-            className="w-full px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          >
-            <option value="Admin">Admin (Full Access)</option>
-            <option value="Placement Executive">Placement Executive</option>
-            <option value="Student">Student (Read-Only View)</option>
-          </select>
-
-          {role === 'Student' && students.length > 0 && (
-            <select
-              aria-label="Select student profile"
-              value={selectedStudentId}
-              onChange={(e) => onChangeSelectedStudentId(e.target.value)}
-              className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              {students.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.id} · {s.name}
-                </option>
-              ))}
-            </select>
+        <div className="px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800">
+          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            Signed In As
+          </p>
+          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate mt-0.5">
+            {role}
+          </p>
+          {role === 'Student' && activeStudent && (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 font-mono">
+              {activeStudent.id} · {activeStudent.name}
+            </p>
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-        >
-          {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          <span>{theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span>
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile();
+              onLogout();
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Log Out</span>
+          </button>
+        </div>
       </div>
     </div>
   );

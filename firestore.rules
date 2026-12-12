@@ -89,6 +89,7 @@ service cloud.firestore {
           'resumeStatus', 'resumeScore', 'resumeUrl', 'resumeNotes',
           'linkedinStatus', 'linkedinScore', 'linkedinUrl', 'linkedinNotes',
           'naukriStatus', 'naukriCompleteness', 'naukriUrl', 'naukriNotes',
+          'loginId', 'loginPassword',
           'createdBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -117,6 +118,8 @@ service cloud.firestore {
         && isScore(data.naukriCompleteness)
         && isBoundedString(data.naukriUrl, 300)
         && isBoundedString(data.naukriNotes, 800)
+        && (!data.keys().hasAny(['loginId']) || isBoundedString(data.loginId, 64))
+        && (!data.keys().hasAny(['loginPassword']) || isBoundedString(data.loginPassword, 64))
         && isNonEmptyString(data.createdBy, 1, 128)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -342,6 +345,7 @@ service cloud.firestore {
           'resumeStatus', 'resumeScore', 'resumeUrl', 'resumeNotes',
           'linkedinStatus', 'linkedinScore', 'linkedinUrl', 'linkedinNotes',
           'naukriStatus', 'naukriCompleteness', 'naukriUrl', 'naukriNotes',
+          'loginId', 'loginPassword',
           'updatedAt'
         ]);
       allow delete: if isValidId(studentId) && isSignedIn();

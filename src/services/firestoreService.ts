@@ -84,7 +84,16 @@ function readLocalDb(): LocalDatabaseState {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalDatabaseState>;
       return {
-        students: Array.isArray(parsed.students) ? parsed.students : [...SEED_STUDENTS],
+        students: Array.isArray(parsed.students)
+          ? parsed.students.map((st) => {
+              const seedMatch = SEED_STUDENTS.find((seed) => seed.id === st.id);
+              return {
+                ...st,
+                loginId: st.loginId ?? seedMatch?.loginId ?? st.id,
+                loginPassword: st.loginPassword ?? seedMatch?.loginPassword ?? '',
+              };
+            })
+          : [...SEED_STUDENTS],
         improvements: Array.isArray(parsed.improvements)
           ? parsed.improvements
           : [...SEED_IMPROVEMENTS],
@@ -177,8 +186,11 @@ export function subscribeCollection<T extends { id: string }>(
       const records = snapshot.docs.map((d) => d.data() as T);
       onData(records);
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, collectionName);
+    () => {
+      activeMode = 'local';
+      const current = readLocalDb()[collectionName] as unknown as T[];
+      onData([...current]);
+      localListeners[collectionName].add(onData as (items: any[]) => void);
     }
   );
 }
@@ -215,6 +227,8 @@ function sanitizeStudentPayload(student: Student): Student {
     naukriCompleteness: clampNumber(student.naukriCompleteness, 0, 100),
     naukriUrl: clampString(student.naukriUrl, SCHEMA_LIMITS.URL_MAX),
     naukriNotes: clampString(student.naukriNotes, SCHEMA_LIMITS.SHORT_NOTES_MAX),
+    loginId: clampString(student.loginId || student.id, 64),
+    loginPassword: clampString(student.loginPassword, 64),
   };
 }
 

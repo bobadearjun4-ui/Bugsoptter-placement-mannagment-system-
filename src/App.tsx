@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Database, Menu, Plus } from 'lucide-react';
+import { Database, LogOut, Menu, Plus } from 'lucide-react';
 import {
   ImprovementItem,
   InterviewRecord,
@@ -37,6 +37,7 @@ import {
   updateStudentRecord,
 } from './services/firestoreService';
 import { Sidebar } from './components/Sidebar';
+import { RoleSelectHome } from './components/RoleSelectHome';
 import { StatCards } from './components/StatCards';
 import { StudentTable } from './components/StudentTable';
 import { StudentFormModal } from './components/StudentFormModal';
@@ -54,7 +55,12 @@ import { PlacementTrackerModule } from './components/modules/PlacementTrackerMod
 import { DashboardReportsModule } from './components/modules/DashboardReportsModule';
 
 const THEME_STORAGE_KEY = 'bug_spotter_theme_v1';
-const ROLE_STORAGE_KEY = 'bug_spotter_role_v1';
+const SESSION_STORAGE_KEY = 'bug_spotter_session_v1';
+
+interface SavedSession {
+  role: UserRole;
+  studentId: string;
+}
 
 function loadInitialTheme(): 'light' | 'dark' {
   try {
@@ -67,26 +73,32 @@ function loadInitialTheme(): 'light' | 'dark' {
   return 'light';
 }
 
-function loadInitialRole(): UserRole {
+function loadInitialSession(): SavedSession | null {
   try {
-    const stored = window.localStorage.getItem(ROLE_STORAGE_KEY);
-    if (
-      stored === 'Admin' ||
-      stored === 'Placement Executive' ||
-      stored === 'Student'
-    ) {
-      return stored;
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedSession>;
+    if (parsed.role === 'Admin' || parsed.role === 'Placement Executive') {
+      return { role: parsed.role, studentId: '' };
+    }
+    if (parsed.role === 'Student' && typeof parsed.studentId === 'string' && parsed.studentId.trim()) {
+      return { role: 'Student', studentId: parsed.studentId };
     }
   } catch {
     // Ignore localStorage restrictions
   }
-  return 'Admin';
+  return null;
 }
 
 export default function App() {
+  const initialSession = useMemo(() => loadInitialSession(), []);
+
   const [theme, setTheme] = useState<'light' | 'dark'>(loadInitialTheme);
-  const [role, setRole] = useState<UserRole>(loadInitialRole);
-  const [selectedStudentId, setSelectedStudentId] = useState('BS1001');
+  const [role, setRole] = useState<UserRole>(initialSession?.role ?? 'Admin');
+  const [hasEnteredRole, setHasEnteredRole] = useState<boolean>(initialSession !== null);
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(
+    initialSession?.studentId ?? ''
+  );
   const [sessionReady, setSessionReady] = useState(false);
   const [sessionUid, setSessionUid] = useState('local-workspace');
 
@@ -129,14 +141,21 @@ export default function App() {
     }
   }, [theme]);
 
-  // Role persistence
+  // Persist active session
   useEffect(() => {
     try {
-      window.localStorage.setItem(ROLE_STORAGE_KEY, role);
+      if (!hasEnteredRole) {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(
+          SESSION_STORAGE_KEY,
+          JSON.stringify({ role, studentId: selectedStudentId })
+        );
+      }
     } catch {
       // Ignore localStorage restrictions
     }
-  }, [role]);
+  }, [hasEnteredRole, role, selectedStudentId]);
 
   // Passwordless session bootstrap (Anonymous Firestore with automatic localStorage fallback)
   useEffect(() => {
@@ -178,8 +197,8 @@ export default function App() {
   const canAddOrEdit = role === 'Admin' || role === 'Placement Executive';
 
   const activeStudentProfile = useMemo(() => {
-    if (!isStudentView) return undefined;
-    return students.find((s) => s.id === selectedStudentId) ?? students[0];
+    if (!isStudentView || !selectedStudentId) return undefined;
+    return students.find((s) => s.id === selectedStudentId);
   }, [isStudentView, students, selectedStudentId]);
 
   const scopedStudents = useMemo(() => {
@@ -247,6 +266,17 @@ export default function App() {
 
   const nextStudentId = useMemo(() => generateNextStudentId(students), [students]);
 
+  const handleLogout = () => {
+    setFormOpen(false);
+    setEditingStudent(null);
+    setViewingStudentId(null);
+    setDeletingStudent(null);
+    setMobileMenuOpen(false);
+    setActiveModuleId(1);
+    setSelectedStudentId('');
+    setHasEnteredRole(false);
+  };
+
   const handleSaveStudent = async (saved: Student) => {
     if (formMode === 'add') {
       await createStudentRecord(saved, sessionUid);
@@ -306,8 +336,35 @@ export default function App() {
     );
   }
 
+  if (!hasEnteredRole) {
+    return (
+      <RoleSelectHome
+        students={students}
+        onEnterRole={(chosenRole) => {
+          setRole(chosenRole);
+          setSelectedStudentId('');
+          setActiveModuleId(1);
+          setHasEnteredRole(true);
+        }}
+        onStudentLogin={(student) => {
+          setRole('Student');
+          setSelectedStudentId(student.id);
+          setActiveModuleId(1);
+          setHasEnteredRole(true);
+        }}
+        theme={theme}
+        onToggleTheme={() => setTheme((p) => (p === 'dark' ? 'light' : 'dark'))}
+      />
+    );
+  }
+
   const activeModule = MODULES.find((m) => m.id === activeModuleId) ?? MODULES[0];
-  const actorName = role === 'Admin' ? 'Placement Admin' : 'Placement Executive';
+  const actorName =
+    role === 'Admin'
+      ? 'Placement Admin'
+      : role === 'Placement Executive'
+      ? 'Placement Executive'
+      : activeStudentProfile?.name ?? 'Student';
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -315,10 +372,8 @@ export default function App() {
         activeModuleId={activeModuleId}
         onSelectModule={setActiveModuleId}
         role={role}
-        onChangeRole={setRole}
-        students={students}
-        selectedStudentId={selectedStudentId}
-        onChangeSelectedStudentId={setSelectedStudentId}
+        activeStudent={activeStudentProfile}
+        onLogout={handleLogout}
         theme={theme}
         onToggleTheme={() => setTheme((p) => (p === 'dark' ? 'light' : 'dark'))}
         mobileOpen={mobileMenuOpen}
@@ -339,7 +394,9 @@ export default function App() {
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="text-slate-400 dark:text-slate-500 hidden sm:inline whitespace-nowrap">
-                Placement Portal
+                {role === 'Student' && activeStudentProfile
+                  ? `${activeStudentProfile.name} (${activeStudentProfile.id})`
+                  : role}
               </span>
               <span
                 className="text-slate-300 dark:text-slate-700 hidden sm:inline"
@@ -380,6 +437,15 @@ export default function App() {
                 <span>Add Student</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log Out</span>
+            </button>
           </div>
         </header>
 
@@ -551,6 +617,7 @@ export default function App() {
         <StudentFormModal
           isOpen={formOpen}
           mode={formMode}
+          role={role}
           initialStudent={editingStudent}
           nextStudentId={nextStudentId}
           onClose={() => {

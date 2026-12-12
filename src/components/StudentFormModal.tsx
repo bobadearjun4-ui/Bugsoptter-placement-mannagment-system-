@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X } from 'lucide-react';
+import { KeyRound, X } from 'lucide-react';
 import {
   DEFAULT_EXECUTIVES,
   DEFAULT_TECHNOLOGIES,
@@ -7,11 +7,13 @@ import {
   PLACEMENT_STAGES,
   PlacementStage,
   Student,
+  UserRole,
 } from '../types/placement';
 
 interface StudentFormModalProps {
   isOpen: boolean;
   mode: 'add' | 'edit';
+  role: UserRole;
   initialStudent: Student | null;
   nextStudentId: string;
   onClose: () => void;
@@ -21,6 +23,7 @@ interface StudentFormModalProps {
 export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   isOpen,
   mode,
+  role,
   initialStudent,
   nextStudentId,
   onClose,
@@ -36,6 +39,8 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   const [jobSearchStatus, setJobSearchStatus] = useState<JobSearchStatus>('Active');
   const [stage, setStage] = useState<PlacementStage>('Course Completed');
   const [notes, setNotes] = useState('');
+  const [loginId, setLoginId] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -52,6 +57,8 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setJobSearchStatus(initialStudent.jobSearchStatus);
       setStage(initialStudent.stage);
       setNotes(initialStudent.notes);
+      setLoginId(initialStudent.loginId || initialStudent.id);
+      setLoginPassword(initialStudent.loginPassword || '');
     } else {
       setName('');
       setPhone('');
@@ -63,10 +70,12 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setJobSearchStatus('Active');
       setStage('Course Completed');
       setNotes('');
+      setLoginId(nextStudentId);
+      setLoginPassword('');
     }
     setError('');
     setSaving(false);
-  }, [isOpen, mode, initialStudent]);
+  }, [isOpen, mode, initialStudent, nextStudentId]);
 
   if (!isOpen) return null;
 
@@ -86,8 +95,18 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     const trimmedEmail = email.trim().toLowerCase();
     const trimmedBatch = batch.trim();
 
-    if (!trimmedName || !trimmedPhone || !trimmedEmail || !trimmedBatch || !courseCompletionDate) {
-      setError('Please complete all required fields before saving.');
+    if (!trimmedName || trimmedName.length < 2) {
+      setError('Please enter a valid full name (at least 2 characters).');
+      return;
+    }
+
+    if (!trimmedPhone || trimmedPhone.length < 6) {
+      setError('Please enter a valid phone number (at least 6 digits).');
+      return;
+    }
+
+    if (!trimmedBatch || trimmedBatch.length < 2 || !courseCompletionDate) {
+      setError('Please complete batch and course completion date.');
       return;
     }
 
@@ -125,6 +144,14 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
         naukriCompleteness: initialStudent?.naukriCompleteness ?? 50,
         naukriUrl: initialStudent?.naukriUrl ?? '',
         naukriNotes: initialStudent?.naukriNotes ?? '',
+        loginId:
+          role === 'Admin' || role === 'Placement Executive'
+            ? loginId.trim() || currentId
+            : initialStudent?.loginId || currentId,
+        loginPassword:
+          role === 'Admin' || role === 'Placement Executive'
+            ? loginPassword.trim()
+            : initialStudent?.loginPassword || '',
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save student.');
@@ -230,7 +257,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                 htmlFor="student-email"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
               >
-                Email (Google Sign-In Match) *
+                Email *
               </label>
               <input
                 id="student-email"
@@ -380,6 +407,65 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
               className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
+
+          {(role === 'Admin' || role === 'Placement Executive') && (
+            <div className="p-4 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                  <KeyRound className="w-4 h-4" />
+                  <span>Student Login Credentials (Admin &amp; Executive)</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!loginId.trim()) setLoginId(currentId);
+                    const suffix = Math.floor(100 + Math.random() * 900);
+                    setLoginPassword(`${currentId.toLowerCase()}#${suffix}`);
+                  }}
+                  className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  Generate Password
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="student-login-id"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Student Login ID
+                  </label>
+                  <input
+                    id="student-login-id"
+                    type="text"
+                    value={loginId}
+                    onChange={(e) => setLoginId(e.target.value)}
+                    placeholder={currentId}
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="student-login-password"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Student Password
+                  </label>
+                  <input
+                    id="student-login-password"
+                    type="text"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="e.g. bs1009"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Share this Login ID and Password with the student so they can log in to their profile on the front page.
+              </p>
+            </div>
+          )}
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3">
             <button

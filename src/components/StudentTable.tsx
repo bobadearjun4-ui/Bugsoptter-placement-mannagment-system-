@@ -173,8 +173,17 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                     key={student.id}
                     className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                   >
-                    <td className="py-3.5 pl-5 pr-3 font-mono text-xs font-medium tabular-nums text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
-                      {student.id}
+                    <td className="py-3.5 pl-5 pr-3 whitespace-nowrap">
+                      <div className="font-mono text-xs font-medium tabular-nums text-indigo-600 dark:text-indigo-400">
+                        {student.id}
+                      </div>
+                      {(role === 'Admin' || role === 'Placement Executive') && (
+                        <div className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {student.loginPassword
+                            ? `${student.loginId || student.id} / ${student.loginPassword}`
+                            : 'No password set'}
+                        </div>
+                      )}
                     </td>
 
                     <td className="py-3.5 px-3 min-w-[200px]">

@@ -61,6 +61,8 @@
         "naukriCompleteness": { "type": "number" },
         "naukriUrl": { "type": "string", "maxLength": 300 },
         "naukriNotes": { "type": "string", "maxLength": 800 },
+        "loginId": { "type": "string", "maxLength": 64 },
+        "loginPassword": { "type": "string", "maxLength": 64 },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

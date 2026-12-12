@@ -62,6 +62,8 @@ export interface Student {
   naukriCompleteness: number;
   naukriUrl: string;
   naukriNotes: string;
+  loginId?: string;
+  loginPassword?: string;
   createdBy?: string;
 }
 

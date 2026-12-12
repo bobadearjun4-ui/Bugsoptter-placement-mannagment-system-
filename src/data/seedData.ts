@@ -36,6 +36,8 @@ export const SEED_STUDENTS: Student[] = [
     naukriCompleteness: 95,
     naukriUrl: 'https://naukri.com/profile/aarav-sharma',
     naukriNotes: 'Daily profile refresh active; immediate joiner tag enabled.',
+    loginId: 'BS1001',
+    loginPassword: 'bs1001',
   },
   {
     id: 'BS1002',
@@ -64,6 +66,8 @@ export const SEED_STUDENTS: Student[] = [
     naukriCompleteness: 98,
     naukriUrl: 'https://naukri.com/profile/meera-joshi',
     naukriNotes: 'High recruiter appearance score.',
+    loginId: 'BS1002',
+    loginPassword: 'bs1002',
   },
   {
     id: 'BS1003',
@@ -92,6 +96,8 @@ export const SEED_STUDENTS: Student[] = [
     naukriCompleteness: 60,
     naukriUrl: '',
     naukriNotes: 'Profile headline needs Node.js and TypeScript keywords.',
+    loginId: 'BS1003',
+    loginPassword: 'bs1003',
   },
   {
     id: 'BS1004',
@@ -120,6 +126,8 @@ export const SEED_STUDENTS: Student[] = [
     naukriCompleteness: 96,
     naukriUrl: 'https://naukri.com/profile/ananya-iyer',
     naukriNotes: 'Completed profile.',
+    loginId: 'BS1004',
+    loginPassword: 'bs1004',
   },
   {
     id: 'BS1005',
@@ -148,6 +156,8 @@ export const SEED_STUDENTS: Student[] = [
     naukriCompleteness: 65,
     naukriUrl: '',
     naukriNotes: 'Pending skill tags verification.',
+    loginId: 'BS1005',
+    loginPassword: 'bs1005',
   },
   {
     id: 'BS1006',
@@ -176,6 +186,8 @@ export const SEED_STUDENTS: Student[] = [
     naukriCompleteness: 70,
     naukriUrl: '',
     naukriNotes: 'Will activate immediately after exams.',
+    loginId: 'BS1006',
+    loginPassword: 'bs1006',
   },
   {
     id: 'BS1007',
@@ -204,6 +216,8 @@ export const SEED_STUDENTS: Student[] = [
     naukriCompleteness: 45,
     naukriUrl: '',
     naukriNotes: 'Not audited yet.',
+    loginId: 'BS1007',
+    loginPassword: 'bs1007',
   },
   {
     id: 'BS1008',
@@ -232,6 +246,8 @@ export const SEED_STUDENTS: Student[] = [
     naukriCompleteness: 92,
     naukriUrl: 'https://naukri.com/profile/divya-nair',
     naukriNotes: 'Receiving steady recruiter calls.',
+    loginId: 'BS1008',
+    loginPassword: 'bs1008',
   },
 ];
 
