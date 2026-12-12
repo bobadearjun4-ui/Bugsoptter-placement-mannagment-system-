@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Database, LogOut, Menu, Plus } from 'lucide-react';
 import {
   AuditLogEntry,
@@ -57,23 +57,92 @@ import { StudentDetailModal } from './components/StudentDetailModal';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { StudentSelfView } from './components/StudentSelfView';
 import { NotificationCenter } from './components/NotificationCenter';
-import { PublicPortfolioView } from './components/PublicPortfolioView';
-import { ProfileReviewModule } from './components/modules/ProfileReviewModule';
-import { ImprovementTrackerModule } from './components/modules/ImprovementTrackerModule';
-import { CandidateRankingModule } from './components/modules/CandidateRankingModule';
-import { JobSearchActivityModule } from './components/modules/JobSearchActivityModule';
-import { JobApplicationTrackerModule } from './components/modules/JobApplicationTrackerModule';
-import { InterviewTrackerModule } from './components/modules/InterviewTrackerModule';
-import { JobMarketUpdatesModule } from './components/modules/JobMarketUpdatesModule';
-import { PlacementTrackerModule } from './components/modules/PlacementTrackerModule';
-import { DashboardReportsModule } from './components/modules/DashboardReportsModule';
-import { AiResumeAnalyzerModule } from './components/modules/AiResumeAnalyzerModule';
-import { AiJobMatchingModule } from './components/modules/AiJobMatchingModule';
-import { AiMockInterviewModule } from './components/modules/AiMockInterviewModule';
-import { SkillGapAnalysisModule } from './components/modules/SkillGapAnalysisModule';
-import { AiCareerMentorModule } from './components/modules/AiCareerMentorModule';
-import { DigitalPortfolioModule } from './components/modules/DigitalPortfolioModule';
-import { GovernanceSecurityModule } from './components/modules/GovernanceSecurityModule';
+
+const PublicPortfolioView = lazy(() =>
+  import('./components/PublicPortfolioView').then((m) => ({
+    default: m.PublicPortfolioView,
+  }))
+);
+const ProfileReviewModule = lazy(() =>
+  import('./components/modules/ProfileReviewModule').then((m) => ({
+    default: m.ProfileReviewModule,
+  }))
+);
+const ImprovementTrackerModule = lazy(() =>
+  import('./components/modules/ImprovementTrackerModule').then((m) => ({
+    default: m.ImprovementTrackerModule,
+  }))
+);
+const CandidateRankingModule = lazy(() =>
+  import('./components/modules/CandidateRankingModule').then((m) => ({
+    default: m.CandidateRankingModule,
+  }))
+);
+const JobSearchActivityModule = lazy(() =>
+  import('./components/modules/JobSearchActivityModule').then((m) => ({
+    default: m.JobSearchActivityModule,
+  }))
+);
+const JobApplicationTrackerModule = lazy(() =>
+  import('./components/modules/JobApplicationTrackerModule').then((m) => ({
+    default: m.JobApplicationTrackerModule,
+  }))
+);
+const InterviewTrackerModule = lazy(() =>
+  import('./components/modules/InterviewTrackerModule').then((m) => ({
+    default: m.InterviewTrackerModule,
+  }))
+);
+const JobMarketUpdatesModule = lazy(() =>
+  import('./components/modules/JobMarketUpdatesModule').then((m) => ({
+    default: m.JobMarketUpdatesModule,
+  }))
+);
+const PlacementTrackerModule = lazy(() =>
+  import('./components/modules/PlacementTrackerModule').then((m) => ({
+    default: m.PlacementTrackerModule,
+  }))
+);
+const DashboardReportsModule = lazy(() =>
+  import('./components/modules/DashboardReportsModule').then((m) => ({
+    default: m.DashboardReportsModule,
+  }))
+);
+const AiResumeAnalyzerModule = lazy(() =>
+  import('./components/modules/AiResumeAnalyzerModule').then((m) => ({
+    default: m.AiResumeAnalyzerModule,
+  }))
+);
+const AiJobMatchingModule = lazy(() =>
+  import('./components/modules/AiJobMatchingModule').then((m) => ({
+    default: m.AiJobMatchingModule,
+  }))
+);
+const AiMockInterviewModule = lazy(() =>
+  import('./components/modules/AiMockInterviewModule').then((m) => ({
+    default: m.AiMockInterviewModule,
+  }))
+);
+const SkillGapAnalysisModule = lazy(() =>
+  import('./components/modules/SkillGapAnalysisModule').then((m) => ({
+    default: m.SkillGapAnalysisModule,
+  }))
+);
+const AiCareerMentorModule = lazy(() =>
+  import('./components/modules/AiCareerMentorModule').then((m) => ({
+    default: m.AiCareerMentorModule,
+  }))
+);
+const DigitalPortfolioModule = lazy(() =>
+  import('./components/modules/DigitalPortfolioModule').then((m) => ({
+    default: m.DigitalPortfolioModule,
+  }))
+);
+const GovernanceSecurityModule = lazy(() =>
+  import('./components/modules/GovernanceSecurityModule').then((m) => ({
+    default: m.GovernanceSecurityModule,
+  }))
+);
 
 const THEME_STORAGE_KEY = 'bug_spotter_theme_v1';
 const SESSION_STORAGE_KEY = 'bug_spotter_session_v1';
@@ -399,15 +468,25 @@ export default function App() {
 
   if (publicPortfolioSlug) {
     return (
-      <PublicPortfolioView
-        slug={publicPortfolioSlug}
-        theme={theme}
-        onToggleTheme={() => setTheme((p) => (p === 'dark' ? 'light' : 'dark'))}
-        onReturnHome={() => {
-          window.history.replaceState({}, '', '/');
-          setPublicPortfolioSlug(null);
-        }}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+            <div className="text-sm text-slate-500 dark:text-slate-400">
+              Loading Public Portfolio...
+            </div>
+          </div>
+        }
+      >
+        <PublicPortfolioView
+          slug={publicPortfolioSlug}
+          theme={theme}
+          onToggleTheme={() => setTheme((p) => (p === 'dark' ? 'light' : 'dark'))}
+          onReturnHome={() => {
+            window.history.replaceState({}, '', '/');
+            setPublicPortfolioSlug(null);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -606,173 +685,181 @@ export default function App() {
               </>
             ))}
 
-          {activeModule.id === 2 && (
-            <ProfileReviewModule
-              channel="resume"
-              students={scopedStudents}
-              role={role}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                Loading {activeModule.name}...
+              </div>
+            }
+          >
+            {activeModule.id === 2 && (
+              <ProfileReviewModule
+                channel="resume"
+                students={scopedStudents}
+                role={role}
+              />
+            )}
 
-          {activeModule.id === 3 && (
-            <ProfileReviewModule
-              channel="linkedin"
-              students={scopedStudents}
-              role={role}
-            />
-          )}
+            {activeModule.id === 3 && (
+              <ProfileReviewModule
+                channel="linkedin"
+                students={scopedStudents}
+                role={role}
+              />
+            )}
 
-          {activeModule.id === 4 && (
-            <ProfileReviewModule
-              channel="naukri"
-              students={scopedStudents}
-              role={role}
-            />
-          )}
+            {activeModule.id === 4 && (
+              <ProfileReviewModule
+                channel="naukri"
+                students={scopedStudents}
+                role={role}
+              />
+            )}
 
-          {activeModule.id === 5 && (
-            <ImprovementTrackerModule
-              improvements={scopedImprovements}
-              students={scopedStudents}
-              role={role}
-              currentUid={sessionUid}
-              currentDisplayName={actorName}
-            />
-          )}
+            {activeModule.id === 5 && (
+              <ImprovementTrackerModule
+                improvements={scopedImprovements}
+                students={scopedStudents}
+                role={role}
+                currentUid={sessionUid}
+                currentDisplayName={actorName}
+              />
+            )}
 
-          {activeModule.id === 6 && (
-            <CandidateRankingModule
-              students={scopedStudents}
-              activities={scopedActivities}
-              applications={scopedApplications}
-              mockInterviews={mockInterviews}
-              readinessWeights={readinessWeights}
-              role={role}
-            />
-          )}
+            {activeModule.id === 6 && (
+              <CandidateRankingModule
+                students={scopedStudents}
+                activities={scopedActivities}
+                applications={scopedApplications}
+                mockInterviews={mockInterviews}
+                readinessWeights={readinessWeights}
+                role={role}
+              />
+            )}
 
-          {activeModule.id === 7 && (
-            <JobSearchActivityModule
-              activities={scopedActivities}
-              students={scopedStudents}
-              role={role}
-              currentUid={sessionUid}
-            />
-          )}
+            {activeModule.id === 7 && (
+              <JobSearchActivityModule
+                activities={scopedActivities}
+                students={scopedStudents}
+                role={role}
+                currentUid={sessionUid}
+              />
+            )}
 
-          {activeModule.id === 8 && (
-            <JobApplicationTrackerModule
-              applications={scopedApplications}
-              students={scopedStudents}
-              role={role}
-              currentUid={sessionUid}
-            />
-          )}
+            {activeModule.id === 8 && (
+              <JobApplicationTrackerModule
+                applications={scopedApplications}
+                students={scopedStudents}
+                role={role}
+                currentUid={sessionUid}
+              />
+            )}
 
-          {activeModule.id === 9 && (
-            <InterviewTrackerModule
-              interviews={scopedInterviews}
-              students={scopedStudents}
-              role={role}
-              currentUid={sessionUid}
-            />
-          )}
+            {activeModule.id === 9 && (
+              <InterviewTrackerModule
+                interviews={scopedInterviews}
+                students={scopedStudents}
+                role={role}
+                currentUid={sessionUid}
+              />
+            )}
 
-          {activeModule.id === 10 && (
-            <JobMarketUpdatesModule
-              updates={marketUpdates}
-              role={role}
-              currentUid={sessionUid}
-            />
-          )}
+            {activeModule.id === 10 && (
+              <JobMarketUpdatesModule
+                updates={marketUpdates}
+                role={role}
+                currentUid={sessionUid}
+              />
+            )}
 
-          {activeModule.id === 11 && (
-            <PlacementTrackerModule
-              placements={scopedPlacements}
-              students={scopedStudents}
-              role={role}
-              currentUid={sessionUid}
-            />
-          )}
+            {activeModule.id === 11 && (
+              <PlacementTrackerModule
+                placements={scopedPlacements}
+                students={scopedStudents}
+                role={role}
+                currentUid={sessionUid}
+              />
+            )}
 
-          {activeModule.id === 12 && (
-            <DashboardReportsModule
-              students={scopedStudents}
-              improvements={scopedImprovements}
-              activities={scopedActivities}
-              applications={scopedApplications}
-              interviews={scopedInterviews}
-              placements={scopedPlacements}
-              mockInterviews={mockInterviews}
-              readinessWeights={readinessWeights}
-              role={role}
-            />
-          )}
+            {activeModule.id === 12 && (
+              <DashboardReportsModule
+                students={scopedStudents}
+                improvements={scopedImprovements}
+                activities={scopedActivities}
+                applications={scopedApplications}
+                interviews={scopedInterviews}
+                placements={scopedPlacements}
+                mockInterviews={mockInterviews}
+                readinessWeights={readinessWeights}
+                role={role}
+              />
+            )}
 
-          {activeModule.id === 13 && (
-            <AiResumeAnalyzerModule
-              students={scopedStudents}
-              resumeAnalyses={resumeAnalyses}
-              role={role}
-              currentUid={sessionUid}
-            />
-          )}
+            {activeModule.id === 13 && (
+              <AiResumeAnalyzerModule
+                students={scopedStudents}
+                resumeAnalyses={resumeAnalyses}
+                role={role}
+                currentUid={sessionUid}
+              />
+            )}
 
-          {activeModule.id === 14 && (
-            <AiJobMatchingModule
-              students={scopedStudents}
-              jobOpenings={jobOpenings}
-              activities={scopedActivities}
-              applications={scopedApplications}
-              mockInterviews={mockInterviews}
-              readinessWeights={readinessWeights}
-              role={role}
-              currentUid={sessionUid}
-            />
-          )}
+            {activeModule.id === 14 && (
+              <AiJobMatchingModule
+                students={scopedStudents}
+                jobOpenings={jobOpenings}
+                activities={scopedActivities}
+                applications={scopedApplications}
+                mockInterviews={mockInterviews}
+                readinessWeights={readinessWeights}
+                role={role}
+                currentUid={sessionUid}
+              />
+            )}
 
-          {activeModule.id === 15 && (
-            <AiMockInterviewModule
-              students={scopedStudents}
-              mockInterviews={mockInterviews}
-              role={role}
-              currentUid={sessionUid}
-            />
-          )}
+            {activeModule.id === 15 && (
+              <AiMockInterviewModule
+                students={scopedStudents}
+                mockInterviews={mockInterviews}
+                role={role}
+                currentUid={sessionUid}
+              />
+            )}
 
-          {activeModule.id === 16 && (
-            <SkillGapAnalysisModule students={scopedStudents} role={role} />
-          )}
+            {activeModule.id === 16 && (
+              <SkillGapAnalysisModule students={scopedStudents} role={role} />
+            )}
 
-          {activeModule.id === 17 && (
-            <AiCareerMentorModule
-              students={scopedStudents}
-              jobOpenings={jobOpenings}
-              role={role}
-            />
-          )}
+            {activeModule.id === 17 && (
+              <AiCareerMentorModule
+                students={scopedStudents}
+                jobOpenings={jobOpenings}
+                role={role}
+              />
+            )}
 
-          {activeModule.id === 18 && (
-            <DigitalPortfolioModule
-              students={scopedStudents}
-              activities={scopedActivities}
-              applications={scopedApplications}
-              mockInterviews={mockInterviews}
-              placements={scopedPlacements}
-              readinessWeights={readinessWeights}
-              role={role}
-              currentUid={sessionUid}
-            />
-          )}
+            {activeModule.id === 18 && (
+              <DigitalPortfolioModule
+                students={scopedStudents}
+                activities={scopedActivities}
+                applications={scopedApplications}
+                mockInterviews={mockInterviews}
+                placements={scopedPlacements}
+                readinessWeights={readinessWeights}
+                role={role}
+                currentUid={sessionUid}
+              />
+            )}
 
-          {activeModule.id === 19 && role === 'Admin' && (
-            <GovernanceSecurityModule
-              currentUid={sessionUid}
-              actorName={actorName}
-              readinessWeights={readinessWeights}
-              auditLogs={auditLogs}
-            />
-          )}
+            {activeModule.id === 19 && role === 'Admin' && (
+              <GovernanceSecurityModule
+                currentUid={sessionUid}
+                actorName={actorName}
+                readinessWeights={readinessWeights}
+                auditLogs={auditLogs}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 

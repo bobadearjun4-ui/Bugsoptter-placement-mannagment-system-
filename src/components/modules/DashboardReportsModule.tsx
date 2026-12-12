@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, FileText } from 'lucide-react';
 import {
   Area,
@@ -11,9 +11,6 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import writeXlsxFile from 'write-excel-file/browser';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import {
   DEFAULT_READINESS_WEIGHTS,
   ImprovementItem,
@@ -62,6 +59,8 @@ export const DashboardReportsModule: React.FC<DashboardReportsModuleProps> = ({
   readinessWeights = DEFAULT_READINESS_WEIGHTS,
   role,
 }) => {
+  const [exportingType, setExportingType] = useState<'excel' | 'pdf' | null>(null);
+
   const readinessByStudentId = useMemo(() => {
     const map = new Map<string, number>();
     for (const s of students) {
@@ -304,80 +303,95 @@ export const DashboardReportsModule: React.FC<DashboardReportsModuleProps> = ({
   };
 
   const handleExportExcel = async () => {
-    const headerRow = [
-      { value: 'Student ID', fontWeight: 'bold' as const },
-      { value: 'Candidate Name', fontWeight: 'bold' as const },
-      { value: 'Technology', fontWeight: 'bold' as const },
-      { value: 'Batch', fontWeight: 'bold' as const },
-      { value: 'Executive', fontWeight: 'bold' as const },
-      { value: 'Stage', fontWeight: 'bold' as const },
-      { value: 'Readiness', fontWeight: 'bold' as const },
-      { value: 'Technical', fontWeight: 'bold' as const },
-      { value: 'Communication', fontWeight: 'bold' as const },
-      { value: 'Resume', fontWeight: 'bold' as const },
-    ];
+    setExportingType('excel');
+    try {
+      const { default: writeXlsxFile } = await import('write-excel-file/browser');
+      const headerRow = [
+        { value: 'Student ID', fontWeight: 'bold' as const },
+        { value: 'Candidate Name', fontWeight: 'bold' as const },
+        { value: 'Technology', fontWeight: 'bold' as const },
+        { value: 'Batch', fontWeight: 'bold' as const },
+        { value: 'Executive', fontWeight: 'bold' as const },
+        { value: 'Stage', fontWeight: 'bold' as const },
+        { value: 'Readiness', fontWeight: 'bold' as const },
+        { value: 'Technical', fontWeight: 'bold' as const },
+        { value: 'Communication', fontWeight: 'bold' as const },
+        { value: 'Resume', fontWeight: 'bold' as const },
+      ];
 
-    const dataRows = students.map((s) => [
-      { value: s.id, type: String },
-      { value: s.name, type: String },
-      { value: s.technology, type: String },
-      { value: s.batch, type: String },
-      { value: s.assignedExecutive, type: String },
-      { value: s.stage, type: String },
-      { value: readinessByStudentId.get(s.id) ?? 0, type: Number },
-      { value: s.technicalScore, type: Number },
-      { value: s.communicationScore, type: Number },
-      { value: s.resumeScore, type: Number },
-    ]);
+      const dataRows = students.map((s) => [
+        { value: s.id, type: String },
+        { value: s.name, type: String },
+        { value: s.technology, type: String },
+        { value: s.batch, type: String },
+        { value: s.assignedExecutive, type: String },
+        { value: s.stage, type: String },
+        { value: readinessByStudentId.get(s.id) ?? 0, type: Number },
+        { value: s.technicalScore, type: Number },
+        { value: s.communicationScore, type: Number },
+        { value: s.resumeScore, type: Number },
+      ]);
 
-    await writeXlsxFile([headerRow, ...dataRows], {
-      sheet: 'Placement Analytics',
-    }).toFile(`bug-spotter-placement-analytics-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      await writeXlsxFile([headerRow, ...dataRows], {
+        sheet: 'Placement Analytics',
+      }).toFile(`bug-spotter-placement-analytics-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } finally {
+      setExportingType(null);
+    }
   };
 
-  const handleExportPdf = () => {
-    const doc = new jsPDF({ orientation: 'landscape' });
-    doc.setFontSize(16);
-    doc.text('Bug Spotter — Placement Analytics Report', 14, 16);
-    doc.setFontSize(10);
-    doc.text(
-      `Generated ${new Date().toISOString().slice(0, 10)} | Total: ${kpis.totalStudents} | Placed: ${kpis.placedStudents} (${kpis.placementPct}%) | Highest: ${kpis.highestPackage} LPA | Avg: ${kpis.avgPackage} LPA`,
-      14,
-      23
-    );
+  const handleExportPdf = async () => {
+    setExportingType('pdf');
+    try {
+      const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable'),
+      ]);
+      const doc = new jsPDF({ orientation: 'landscape' });
+      doc.setFontSize(16);
+      doc.text('Bug Spotter — Placement Analytics Report', 14, 16);
+      doc.setFontSize(10);
+      doc.text(
+        `Generated ${new Date().toISOString().slice(0, 10)} | Total: ${kpis.totalStudents} | Placed: ${kpis.placedStudents} (${kpis.placementPct}%) | Highest: ${kpis.highestPackage} LPA | Avg: ${kpis.avgPackage} LPA`,
+        14,
+        23
+      );
 
-    autoTable(doc, {
-      startY: 29,
-      head: [
-        [
-          'ID',
-          'Name',
-          'Technology',
-          'Batch',
-          'Executive',
-          'Stage',
-          'Readiness',
-          'Tech',
-          'Comm',
-          'Resume',
+      autoTable(doc, {
+        startY: 29,
+        head: [
+          [
+            'ID',
+            'Name',
+            'Technology',
+            'Batch',
+            'Executive',
+            'Stage',
+            'Readiness',
+            'Tech',
+            'Comm',
+            'Resume',
+          ],
         ],
-      ],
-      body: students.map((s) => [
-        s.id,
-        s.name,
-        s.technology,
-        s.batch,
-        s.assignedExecutive,
-        s.stage,
-        `${readinessByStudentId.get(s.id) ?? 0}/100`,
-        s.technicalScore,
-        s.communicationScore,
-        s.resumeScore,
-      ]),
-      styles: { fontSize: 8 },
-    });
+        body: students.map((s) => [
+          s.id,
+          s.name,
+          s.technology,
+          s.batch,
+          s.assignedExecutive,
+          s.stage,
+          `${readinessByStudentId.get(s.id) ?? 0}/100`,
+          s.technicalScore,
+          s.communicationScore,
+          s.resumeScore,
+        ]),
+        styles: { fontSize: 8 },
+      });
 
-    doc.save(`bug-spotter-placement-report-${new Date().toISOString().slice(0, 10)}.pdf`);
+      doc.save(`bug-spotter-placement-report-${new Date().toISOString().slice(0, 10)}.pdf`);
+    } finally {
+      setExportingType(null);
+    }
   };
 
   return (
@@ -394,18 +408,20 @@ export const DashboardReportsModule: React.FC<DashboardReportsModuleProps> = ({
             <button
               type="button"
               onClick={() => void handleExportExcel()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors"
+              disabled={exportingType !== null}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-60 transition-colors"
             >
               <FileSpreadsheet className="w-4 h-4" />
-              <span>Export Excel</span>
+              <span>{exportingType === 'excel' ? 'Exporting Excel...' : 'Export Excel'}</span>
             </button>
             <button
               type="button"
-              onClick={handleExportPdf}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-indigo-200 dark:border-indigo-900/60 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition-colors"
+              onClick={() => void handleExportPdf()}
+              disabled={exportingType !== null}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-indigo-200 dark:border-indigo-900/60 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 disabled:opacity-60 transition-colors"
             >
               <FileText className="w-4 h-4" />
-              <span>Export PDF</span>
+              <span>{exportingType === 'pdf' ? 'Exporting PDF...' : 'Export PDF'}</span>
             </button>
             <button
               type="button"
