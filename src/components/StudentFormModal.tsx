@@ -15,7 +15,7 @@ interface StudentFormModalProps {
   initialStudent: Student | null;
   nextStudentId: string;
   onClose: () => void;
-  onSubmit: (student: Student) => void;
+  onSubmit: (student: Student) => Promise<void> | void;
 }
 
 export const StudentFormModal: React.FC<StudentFormModalProps> = ({
@@ -37,6 +37,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   const [stage, setStage] = useState<PlacementStage>('Course Completed');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -64,6 +65,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setNotes('');
     }
     setError('');
+    setSaving(false);
   }, [isOpen, mode, initialStudent]);
 
   if (!isOpen) return null;
@@ -77,11 +79,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     new Set([assignedExecutive, ...DEFAULT_EXECUTIVES].filter(Boolean))
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = name.trim();
     const trimmedPhone = phone.trim();
-    const trimmedEmail = email.trim();
+    const trimmedEmail = email.trim().toLowerCase();
     const trimmedBatch = batch.trim();
 
     if (!trimmedName || !trimmedPhone || !trimmedEmail || !trimmedBatch || !courseCompletionDate) {
@@ -94,19 +96,40 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       return;
     }
 
-    onSubmit({
-      id: currentId,
-      name: trimmedName,
-      phone: trimmedPhone,
-      email: trimmedEmail,
-      technology,
-      batch: trimmedBatch,
-      courseCompletionDate,
-      assignedExecutive,
-      jobSearchStatus,
-      stage,
-      notes: notes.trim(),
-    });
+    setSaving(true);
+    try {
+      await onSubmit({
+        id: currentId,
+        name: trimmedName,
+        phone: trimmedPhone,
+        email: trimmedEmail,
+        ownerEmail: trimmedEmail,
+        technology,
+        batch: trimmedBatch,
+        courseCompletionDate,
+        assignedExecutive,
+        jobSearchStatus,
+        stage,
+        notes: notes.trim(),
+        technicalScore: initialStudent?.technicalScore ?? 75,
+        communicationScore: initialStudent?.communicationScore ?? 75,
+        resumeStatus: initialStudent?.resumeStatus ?? 'Pending',
+        resumeScore: initialStudent?.resumeScore ?? 60,
+        resumeUrl: initialStudent?.resumeUrl ?? '',
+        resumeNotes: initialStudent?.resumeNotes ?? '',
+        linkedinStatus: initialStudent?.linkedinStatus ?? 'Pending',
+        linkedinScore: initialStudent?.linkedinScore ?? 55,
+        linkedinUrl: initialStudent?.linkedinUrl ?? '',
+        linkedinNotes: initialStudent?.linkedinNotes ?? '',
+        naukriStatus: initialStudent?.naukriStatus ?? 'Pending',
+        naukriCompleteness: initialStudent?.naukriCompleteness ?? 50,
+        naukriUrl: initialStudent?.naukriUrl ?? '',
+        naukriNotes: initialStudent?.naukriNotes ?? '',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save student.');
+      setSaving(false);
+    }
   };
 
   return (
@@ -207,7 +230,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                 htmlFor="student-email"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
               >
-                Email *
+                Email (Google Sign-In Match) *
               </label>
               <input
                 id="student-email"
@@ -368,9 +391,10 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              disabled={saving}
+              className="px-4 py-2 text-sm font-medium rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
-              {mode === 'edit' ? 'Save Changes' : 'Add Student'}
+              {saving ? 'Saving...' : mode === 'edit' ? 'Save Changes' : 'Add Student'}
             </button>
           </div>
         </form>

@@ -1,0 +1,252 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated institute user account with RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["Admin", "Placement Executive", "Student"] },
+        "linkedStudentId": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Placement pool candidate record with 11-stage workflow, profile audits, and readiness scores.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "ownerEmail": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "technology": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "batch": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "courseCompletionDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "assignedExecutive": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "jobSearchStatus": { "type": "string", "enum": ["Active", "Inactive"] },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "Course Completed",
+            "Placement Pool",
+            "Resume Review",
+            "LinkedIn Review",
+            "Naukri Review",
+            "Improvement Suggestions",
+            "Job Applications",
+            "Interview Calls",
+            "Offer Received",
+            "Placed",
+            "Joined"
+          ]
+        },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "technicalScore": { "type": "number" },
+        "communicationScore": { "type": "number" },
+        "resumeStatus": { "type": "string", "enum": ["Pending", "In Review", "Needs Revision", "Approved"] },
+        "resumeScore": { "type": "number" },
+        "resumeUrl": { "type": "string", "maxLength": 300 },
+        "resumeNotes": { "type": "string", "maxLength": 800 },
+        "linkedinStatus": { "type": "string", "enum": ["Pending", "In Review", "Needs Revision", "Approved"] },
+        "linkedinScore": { "type": "number" },
+        "linkedinUrl": { "type": "string", "maxLength": 300 },
+        "linkedinNotes": { "type": "string", "maxLength": 800 },
+        "naukriStatus": { "type": "string", "enum": ["Pending", "In Review", "Needs Revision", "Approved"] },
+        "naukriCompleteness": { "type": "number" },
+        "naukriUrl": { "type": "string", "maxLength": 300 },
+        "naukriNotes": { "type": "string", "maxLength": 800 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "name", "phone", "email", "ownerEmail", "technology", "batch",
+        "courseCompletionDate", "assignedExecutive", "jobSearchStatus", "stage",
+        "notes", "technicalScore", "communicationScore",
+        "resumeStatus", "resumeScore", "resumeUrl", "resumeNotes",
+        "linkedinStatus", "linkedinScore", "linkedinUrl", "linkedinNotes",
+        "naukriStatus", "naukriCompleteness", "naukriUrl", "naukriNotes",
+        "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "ImprovementItem": {
+      "title": "ImprovementItem",
+      "description": "Actionable improvement task assigned to a student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "studentOwnerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Technical Skills", "Resume", "Communication", "Mock Interview", "LinkedIn / Naukri", "DSA / Coding"] },
+        "priority": { "type": "string", "enum": ["High", "Medium", "Low"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "actionPlan": { "type": "string", "maxLength": 1000 },
+        "targetDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Resolved"] },
+        "assignedBy": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "studentOwnerEmail", "category", "priority", "title", "actionPlan", "targetDate", "status", "assignedBy", "createdBy", "createdAt", "updatedAt"]
+    },
+    "JobSearchActivity": {
+      "title": "JobSearchActivity",
+      "description": "Daily job search effort log for a candidate.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "studentOwnerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "platform": { "type": "string", "enum": ["Naukri", "LinkedIn", "Indeed", "Company Portal", "Referral"] },
+        "applicationsSent": { "type": "number" },
+        "outreachCount": { "type": "number" },
+        "assessmentsCompleted": { "type": "number" },
+        "hoursSpent": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 800 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "studentOwnerEmail", "date", "platform", "applicationsSent", "outreachCount", "assessmentsCompleted", "hoursSpent", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "JobApplication": {
+      "title": "JobApplication",
+      "description": "Individual company job application record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "studentOwnerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "company": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "roleTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 80 },
+        "packageLpa": { "type": "number" },
+        "source": { "type": "string", "enum": ["Naukri", "LinkedIn", "Institute Drive", "Referral", "Company Portal"] },
+        "appliedDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Applied", "Shortlisted", "Assessment", "Interviewing", "Rejected", "Offer"] },
+        "followUpDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 800 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "studentOwnerEmail", "company", "roleTitle", "location", "packageLpa", "source", "appliedDate", "status", "followUpDate", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "InterviewRecord": {
+      "title": "InterviewRecord",
+      "description": "Scheduled or completed interview round for a student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "studentOwnerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "company": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "roleTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "round": { "type": "string", "enum": ["HR Screening", "Technical Round 1", "Technical Round 2", "Managerial", "Final HR"] },
+        "interviewDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "interviewTime": { "type": "string", "maxLength": 20 },
+        "mode": { "type": "string", "enum": ["Virtual", "In-Person", "Phone"] },
+        "outcome": { "type": "string", "enum": ["Scheduled", "Cleared", "Rejected", "On Hold"] },
+        "feedback": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "studentOwnerEmail", "company", "roleTitle", "round", "interviewDate", "interviewTime", "mode", "outcome", "feedback", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MarketUpdate": {
+      "title": "MarketUpdate",
+      "description": "Institute hiring drives and market intelligence updates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "company": { "type": "string", "maxLength": 120 },
+        "updateType": { "type": "string", "enum": ["Hiring Drive", "Walk-In", "Market Insight", "Skill Alert"] },
+        "targetTechnology": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 80 },
+        "packageRange": { "type": "string", "maxLength": 60 },
+        "deadline": { "type": "string", "maxLength": 20 },
+        "details": { "type": "string", "maxLength": 1500 },
+        "applyUrl": { "type": "string", "maxLength": 300 },
+        "postedDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "company", "updateType", "targetTechnology", "location", "packageRange", "deadline", "details", "applyUrl", "postedDate", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PlacementRecord": {
+      "title": "PlacementRecord",
+      "description": "Offer received, placement, and onboarding confirmation record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "studentOwnerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "technology": { "type": "string", "maxLength": 80 },
+        "company": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "roleOffered": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "packageLpa": { "type": "number" },
+        "workLocation": { "type": "string", "maxLength": 80 },
+        "offerDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "expectedJoiningDate": { "type": "string", "maxLength": 20 },
+        "actualJoiningDate": { "type": "string", "maxLength": 20 },
+        "offerStatus": { "type": "string", "enum": ["Offer Received", "Offer Accepted", "Joined", "Declined"] },
+        "notes": { "type": "string", "maxLength": 800 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "studentOwnerEmail", "technology", "company", "roleOffered", "packageLpa", "workLocation", "offerDate", "expectedJoiningDate", "actualJoiningDate", "offerStatus", "notes", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User accounts and role assignments for Admin, Placement Executive, and Student."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Master student placement pool records including Resume, LinkedIn, Naukri audits and scores."
+    },
+    "/improvements/{improvementId}": {
+      "schema": { "$ref": "#/entities/ImprovementItem" },
+      "description": "Improvement Tracker items linked to students."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/JobSearchActivity" },
+      "description": "Daily job search activity logs."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/JobApplication" },
+      "description": "Company job applications submitted by or for students."
+    },
+    "/interviews/{interviewId}": {
+      "schema": { "$ref": "#/entities/InterviewRecord" },
+      "description": "Interview schedule and round outcomes."
+    },
+    "/marketUpdates/{updateId}": {
+      "schema": { "$ref": "#/entities/MarketUpdate" },
+      "description": "Job postings, walk-ins, and market updates visible to all verified institute users."
+    },
+    "/placements/{placementId}": {
+      "schema": { "$ref": "#/entities/PlacementRecord" },
+      "description": "Confirmed offers, placements, and joining records."
+    }
+  }
+}

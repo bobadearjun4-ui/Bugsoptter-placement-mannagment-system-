@@ -1,0 +1,500 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isScore(val) {
+      return (val is int || val is float) && val >= 0 && val <= 100;
+    }
+
+    function isNonNegativeNumber(val, maxVal) {
+      return (val is int || val is float) && val >= 0 && val <= maxVal;
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'linkedStudentId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isBoundedString(data.email, 160)
+        && isNonEmptyString(data.displayName, 1, 120)
+        && data.role in ['Admin', 'Placement Executive', 'Student']
+        && (!data.keys().hasAny(['linkedStudentId']) || isBoundedString(data.linkedStudentId, 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStage(stage) {
+      return stage in [
+        'Course Completed',
+        'Placement Pool',
+        'Resume Review',
+        'LinkedIn Review',
+        'Naukri Review',
+        'Improvement Suggestions',
+        'Job Applications',
+        'Interview Calls',
+        'Offer Received',
+        'Placed',
+        'Joined'
+      ];
+    }
+
+    function isValidReviewStatus(status) {
+      return status in ['Pending', 'In Review', 'Needs Revision', 'Approved'];
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'phone', 'email', 'ownerEmail', 'technology', 'batch',
+          'courseCompletionDate', 'assignedExecutive', 'jobSearchStatus', 'stage',
+          'notes', 'technicalScore', 'communicationScore',
+          'resumeStatus', 'resumeScore', 'resumeUrl', 'resumeNotes',
+          'linkedinStatus', 'linkedinScore', 'linkedinUrl', 'linkedinNotes',
+          'naukriStatus', 'naukriCompleteness', 'naukriUrl', 'naukriNotes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'phone', 'email', 'ownerEmail', 'technology', 'batch',
+          'courseCompletionDate', 'assignedExecutive', 'jobSearchStatus', 'stage',
+          'notes', 'technicalScore', 'communicationScore',
+          'resumeStatus', 'resumeScore', 'resumeUrl', 'resumeNotes',
+          'linkedinStatus', 'linkedinScore', 'linkedinUrl', 'linkedinNotes',
+          'naukriStatus', 'naukriCompleteness', 'naukriUrl', 'naukriNotes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isNonEmptyString(data.name, 2, 120)
+        && isNonEmptyString(data.phone, 6, 30)
+        && isNonEmptyString(data.email, 5, 160)
+        && isNonEmptyString(data.ownerEmail, 5, 160)
+        && isNonEmptyString(data.technology, 2, 80)
+        && isNonEmptyString(data.batch, 2, 40)
+        && isNonEmptyString(data.courseCompletionDate, 10, 20)
+        && isNonEmptyString(data.assignedExecutive, 2, 100)
+        && data.jobSearchStatus in ['Active', 'Inactive']
+        && isValidStage(data.stage)
+        && isBoundedString(data.notes, 1500)
+        && isScore(data.technicalScore)
+        && isScore(data.communicationScore)
+        && isValidReviewStatus(data.resumeStatus)
+        && isScore(data.resumeScore)
+        && isBoundedString(data.resumeUrl, 300)
+        && isBoundedString(data.resumeNotes, 800)
+        && isValidReviewStatus(data.linkedinStatus)
+        && isScore(data.linkedinScore)
+        && isBoundedString(data.linkedinUrl, 300)
+        && isBoundedString(data.linkedinNotes, 800)
+        && isValidReviewStatus(data.naukriStatus)
+        && isScore(data.naukriCompleteness)
+        && isBoundedString(data.naukriUrl, 300)
+        && isBoundedString(data.naukriNotes, 800)
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidImprovement(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'category',
+          'priority', 'title', 'actionPlan', 'targetDate', 'status',
+          'assignedBy', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'category',
+          'priority', 'title', 'actionPlan', 'targetDate', 'status',
+          'assignedBy', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isNonEmptyString(data.studentName, 2, 120)
+        && isNonEmptyString(data.studentOwnerEmail, 5, 160)
+        && data.category in ['Technical Skills', 'Resume', 'Communication', 'Mock Interview', 'LinkedIn / Naukri', 'DSA / Coding']
+        && data.priority in ['High', 'Medium', 'Low']
+        && isNonEmptyString(data.title, 2, 160)
+        && isBoundedString(data.actionPlan, 1000)
+        && isNonEmptyString(data.targetDate, 10, 20)
+        && data.status in ['Open', 'In Progress', 'Resolved']
+        && isNonEmptyString(data.assignedBy, 2, 100)
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'date',
+          'platform', 'applicationsSent', 'outreachCount', 'assessmentsCompleted',
+          'hoursSpent', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'date',
+          'platform', 'applicationsSent', 'outreachCount', 'assessmentsCompleted',
+          'hoursSpent', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isNonEmptyString(data.studentName, 2, 120)
+        && isNonEmptyString(data.studentOwnerEmail, 5, 160)
+        && isNonEmptyString(data.date, 10, 20)
+        && data.platform in ['Naukri', 'LinkedIn', 'Indeed', 'Company Portal', 'Referral']
+        && isNonNegativeNumber(data.applicationsSent, 200)
+        && isNonNegativeNumber(data.outreachCount, 200)
+        && isNonNegativeNumber(data.assessmentsCompleted, 50)
+        && isNonNegativeNumber(data.hoursSpent, 24)
+        && isBoundedString(data.notes, 800)
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'company',
+          'roleTitle', 'location', 'packageLpa', 'source', 'appliedDate',
+          'status', 'followUpDate', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'company',
+          'roleTitle', 'location', 'packageLpa', 'source', 'appliedDate',
+          'status', 'followUpDate', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isNonEmptyString(data.studentName, 2, 120)
+        && isNonEmptyString(data.studentOwnerEmail, 5, 160)
+        && isNonEmptyString(data.company, 2, 120)
+        && isNonEmptyString(data.roleTitle, 2, 120)
+        && isBoundedString(data.location, 80)
+        && isNonNegativeNumber(data.packageLpa, 200)
+        && data.source in ['Naukri', 'LinkedIn', 'Institute Drive', 'Referral', 'Company Portal']
+        && isNonEmptyString(data.appliedDate, 10, 20)
+        && data.status in ['Applied', 'Shortlisted', 'Assessment', 'Interviewing', 'Rejected', 'Offer']
+        && isBoundedString(data.followUpDate, 20)
+        && isBoundedString(data.notes, 800)
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterview(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'company',
+          'roleTitle', 'round', 'interviewDate', 'interviewTime', 'mode',
+          'outcome', 'feedback', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'company',
+          'roleTitle', 'round', 'interviewDate', 'interviewTime', 'mode',
+          'outcome', 'feedback', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isNonEmptyString(data.studentName, 2, 120)
+        && isNonEmptyString(data.studentOwnerEmail, 5, 160)
+        && isNonEmptyString(data.company, 2, 120)
+        && isNonEmptyString(data.roleTitle, 2, 120)
+        && data.round in ['HR Screening', 'Technical Round 1', 'Technical Round 2', 'Managerial', 'Final HR']
+        && isNonEmptyString(data.interviewDate, 10, 20)
+        && isBoundedString(data.interviewTime, 20)
+        && data.mode in ['Virtual', 'In-Person', 'Phone']
+        && data.outcome in ['Scheduled', 'Cleared', 'Rejected', 'On Hold']
+        && isBoundedString(data.feedback, 1000)
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketUpdate(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'company', 'updateType', 'targetTechnology', 'location',
+          'packageRange', 'deadline', 'details', 'applyUrl', 'postedDate',
+          'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'company', 'updateType', 'targetTechnology', 'location',
+          'packageRange', 'deadline', 'details', 'applyUrl', 'postedDate',
+          'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isNonEmptyString(data.title, 3, 160)
+        && isBoundedString(data.company, 120)
+        && data.updateType in ['Hiring Drive', 'Walk-In', 'Market Insight', 'Skill Alert']
+        && isBoundedString(data.targetTechnology, 80)
+        && isBoundedString(data.location, 80)
+        && isBoundedString(data.packageRange, 60)
+        && isBoundedString(data.deadline, 20)
+        && isBoundedString(data.details, 1500)
+        && isBoundedString(data.applyUrl, 300)
+        && isNonEmptyString(data.postedDate, 10, 20)
+        && data.isActive is bool
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlacement(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'technology',
+          'company', 'roleOffered', 'packageLpa', 'workLocation', 'offerDate',
+          'expectedJoiningDate', 'actualJoiningDate', 'offerStatus', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'studentName', 'studentOwnerEmail', 'technology',
+          'company', 'roleOffered', 'packageLpa', 'workLocation', 'offerDate',
+          'expectedJoiningDate', 'actualJoiningDate', 'offerStatus', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isNonEmptyString(data.studentName, 2, 120)
+        && isNonEmptyString(data.studentOwnerEmail, 5, 160)
+        && isBoundedString(data.technology, 80)
+        && isNonEmptyString(data.company, 2, 120)
+        && isNonEmptyString(data.roleOffered, 2, 120)
+        && isNonNegativeNumber(data.packageLpa, 200)
+        && isBoundedString(data.workLocation, 80)
+        && isNonEmptyString(data.offerDate, 10, 20)
+        && isBoundedString(data.expectedJoiningDate, 20)
+        && isBoundedString(data.actualJoiningDate, 20)
+        && data.offerStatus in ['Offer Received', 'Offer Accepted', 'Joined', 'Declined']
+        && isBoundedString(data.notes, 800)
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && request.auth.uid == userId
+        && isValidUserAccount(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && request.auth.uid == userId
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'linkedStudentId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(studentId)
+        && isSignedIn()
+        && isValidStudent(incoming())
+        && incoming().id == studentId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(studentId)
+        && isSignedIn()
+        && isValidStudent(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'phone', 'email', 'ownerEmail', 'technology', 'batch',
+          'courseCompletionDate', 'assignedExecutive', 'jobSearchStatus', 'stage',
+          'notes', 'technicalScore', 'communicationScore',
+          'resumeStatus', 'resumeScore', 'resumeUrl', 'resumeNotes',
+          'linkedinStatus', 'linkedinScore', 'linkedinUrl', 'linkedinNotes',
+          'naukriStatus', 'naukriCompleteness', 'naukriUrl', 'naukriNotes',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(studentId) && isSignedIn();
+    }
+
+    match /improvements/{improvementId} {
+      allow get: if isValidId(improvementId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(improvementId)
+        && isSignedIn()
+        && isValidImprovement(incoming())
+        && incoming().id == improvementId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if isValidId(improvementId)
+        && isSignedIn()
+        && isValidImprovement(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'priority', 'title', 'actionPlan', 'targetDate', 'status', 'assignedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(improvementId) && isSignedIn();
+    }
+
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(activityId)
+        && isSignedIn()
+        && isValidActivity(incoming())
+        && incoming().id == activityId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if isValidId(activityId)
+        && isSignedIn()
+        && isValidActivity(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'platform', 'applicationsSent', 'outreachCount', 'assessmentsCompleted', 'hoursSpent', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(activityId) && isSignedIn();
+    }
+
+    match /applications/{applicationId} {
+      allow get: if isValidId(applicationId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(applicationId)
+        && isSignedIn()
+        && isValidApplication(incoming())
+        && incoming().id == applicationId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if isValidId(applicationId)
+        && isSignedIn()
+        && isValidApplication(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'company', 'roleTitle', 'location', 'packageLpa', 'source', 'appliedDate', 'status', 'followUpDate', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(applicationId) && isSignedIn();
+    }
+
+    match /interviews/{interviewId} {
+      allow get: if isValidId(interviewId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(interviewId)
+        && isSignedIn()
+        && isValidInterview(incoming())
+        && incoming().id == interviewId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if isValidId(interviewId)
+        && isSignedIn()
+        && isValidInterview(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'company', 'roleTitle', 'round', 'interviewDate', 'interviewTime', 'mode', 'outcome', 'feedback', 'updatedAt'
+        ]);
+      allow delete: if isValidId(interviewId) && isSignedIn();
+    }
+
+    match /marketUpdates/{updateId} {
+      allow get: if isValidId(updateId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(updateId)
+        && isSignedIn()
+        && isValidMarketUpdate(incoming())
+        && incoming().id == updateId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(updateId)
+        && isSignedIn()
+        && isValidMarketUpdate(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'company', 'updateType', 'targetTechnology', 'location', 'packageRange',
+          'deadline', 'details', 'applyUrl', 'postedDate', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if isValidId(updateId) && isSignedIn();
+    }
+
+    match /placements/{placementId} {
+      allow get: if isValidId(placementId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(placementId)
+        && isSignedIn()
+        && isValidPlacement(incoming())
+        && incoming().id == placementId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
+      allow update: if isValidId(placementId)
+        && isSignedIn()
+        && isValidPlacement(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'company', 'roleOffered', 'packageLpa', 'workLocation', 'offerDate',
+          'expectedJoiningDate', 'actualJoiningDate', 'offerStatus', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isValidId(placementId) && isSignedIn();
+    }
+  }
+}
