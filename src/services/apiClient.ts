@@ -51,15 +51,44 @@ export async function fetchServerAuthStatus(): Promise<{
 export async function staffLoginApi(params: {
   role: 'Admin' | 'Placement Executive';
   passcode?: string;
-  googleEmail?: string;
-}): Promise<{ token: string; role: UserRole; actorId: string }> {
-  const res = await apiRequest<{ token: string; role: UserRole; actorId: string }>(
-    '/api/auth/staff-login',
-    {
-      method: 'POST',
-      body: JSON.stringify(params),
-    }
-  );
+  firebaseIdToken?: string;
+  executiveName?: string;
+}): Promise<{
+  token: string;
+  role: UserRole;
+  actorId: string;
+  executiveName?: string;
+}> {
+  const res = await apiRequest<{
+    token: string;
+    role: UserRole;
+    actorId: string;
+    executiveName?: string;
+  }>('/api/auth/staff-login', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  setAuthBearerToken(res.token);
+  return res;
+}
+
+export async function firebaseSessionApi(firebaseIdToken: string): Promise<{
+  token: string;
+  role: UserRole;
+  actorId: string;
+  executiveName?: string;
+  linkedStudentId?: string;
+}> {
+  const res = await apiRequest<{
+    token: string;
+    role: UserRole;
+    actorId: string;
+    executiveName?: string;
+    linkedStudentId?: string;
+  }>('/api/auth/firebase-session', {
+    method: 'POST',
+    body: JSON.stringify({ firebaseIdToken }),
+  });
   setAuthBearerToken(res.token);
   return res;
 }

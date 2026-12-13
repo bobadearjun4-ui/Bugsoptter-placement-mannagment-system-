@@ -2,18 +2,36 @@
   "entities": {
     "UserAccount": {
       "title": "UserAccount",
-      "description": "Authenticated institute user account with RBAC role assignment.",
+      "description": "Authenticated institute user account with 3-tier RBAC role assignment.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "role": { "type": "string", "enum": ["Admin", "Placement Executive", "Student"] },
+        "executiveName": { "type": "string", "maxLength": 100 },
         "linkedStudentId": { "type": "string", "maxLength": 32 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "RoleAssignment": {
+      "title": "RoleAssignment",
+      "description": "Admin-managed email-to-role provisioning mapping for verified Google accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["Admin", "Placement Executive", "Student"] },
+        "executiveName": { "type": "string", "maxLength": 100 },
+        "linkedStudentId": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "displayName", "role", "createdBy", "createdAt", "updatedAt"]
     },
     "Student": {
       "title": "Student",
@@ -392,7 +410,11 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
-      "description": "User accounts and role assignments."
+      "description": "User accounts and 3-tier RBAC role assignments."
+    },
+    "/roleAssignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/RoleAssignment" },
+      "description": "Admin-managed email-to-role provisioning mappings."
     },
     "/students/{studentId}": {
       "schema": { "$ref": "#/entities/Student" },

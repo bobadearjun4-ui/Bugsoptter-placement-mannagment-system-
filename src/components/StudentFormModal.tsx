@@ -15,6 +15,7 @@ interface StudentFormModalProps {
   isOpen: boolean;
   mode: 'add' | 'edit';
   role: UserRole;
+  activeExecutiveName?: string;
   initialStudent: Student | null;
   existingStudents: Student[];
   nextStudentId: string;
@@ -26,6 +27,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   isOpen,
   mode,
   role,
+  activeExecutiveName,
   initialStudent,
   existingStudents,
   nextStudentId,
@@ -88,7 +90,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setTechnology(DEFAULT_TECHNOLOGIES[0]);
       setBatch('BS-2026-B15');
       setCourseCompletionDate(new Date().toISOString().slice(0, 10));
-      setAssignedExecutive(DEFAULT_EXECUTIVES[0]);
+      setAssignedExecutive(
+        role === 'Placement Executive' && activeExecutiveName
+          ? activeExecutiveName
+          : DEFAULT_EXECUTIVES[0]
+      );
       setJobSearchStatus('Active');
       setStage('Course Completed');
       setNotes('');
@@ -105,7 +111,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     }
     setError('');
     setSaving(false);
-  }, [isOpen, mode, initialStudent, nextStudentId]);
+  }, [isOpen, mode, initialStudent, nextStudentId, role, activeExecutiveName]);
 
   if (!isOpen) return null;
 
@@ -171,15 +177,21 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       return;
     }
 
-    const resolvedLoginId =
-      role === 'Admin' || role === 'Placement Executive'
-        ? loginId.trim() || currentId
-        : initialStudent?.loginId || currentId;
+    const isStaffMember = role === 'Admin' || role === 'Placement Executive';
+
+    const resolvedLoginId = isStaffMember
+      ? loginId.trim() || currentId
+      : initialStudent?.loginId || currentId;
+
+    const resolvedExecutive =
+      role === 'Placement Executive' && activeExecutiveName
+        ? activeExecutiveName
+        : assignedExecutive;
 
     setSaving(true);
     try {
       let hasCreds = Boolean(initialStudent?.hasCredentials);
-      if ((role === 'Admin' || role === 'Placement Executive') && trimmedPass) {
+      if (isStaffMember && trimmedPass) {
         await setStudentCredentialsApi({
           studentId: currentId,
           loginId: resolvedLoginId,
@@ -213,7 +225,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
         technology,
         batch: trimmedBatch,
         courseCompletionDate,
-        assignedExecutive,
+        assignedExecutive: resolvedExecutive,
         jobSearchStatus,
         stage,
         notes: notes.trim(),
@@ -427,9 +439,14 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
               </label>
               <select
                 id="student-executive"
-                value={assignedExecutive}
+                value={
+                  role === 'Placement Executive' && activeExecutiveName
+                    ? activeExecutiveName
+                    : assignedExecutive
+                }
+                disabled={role === 'Placement Executive' && Boolean(activeExecutiveName)}
                 onChange={(e) => setAssignedExecutive(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-70 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 {execOptions.map((exec) => (
                   <option key={exec} value={exec}>

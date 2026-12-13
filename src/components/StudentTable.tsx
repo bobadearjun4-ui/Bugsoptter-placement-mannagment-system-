@@ -177,7 +177,7 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                       <div className="font-mono text-xs font-medium tabular-nums text-indigo-600 dark:text-indigo-400">
                         {student.id}
                       </div>
-                      {(role === 'Admin' || role === 'Placement Executive') && (
+                      {canEdit && (
                         <div className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                           {student.hasCredentials
                             ? `${student.loginId || student.id} · Hashed`

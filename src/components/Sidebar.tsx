@@ -30,6 +30,7 @@ interface SidebarProps {
   activeModuleId: number;
   onSelectModule: (id: number) => void;
   role: UserRole;
+  activeExecutiveName?: string;
   activeStudent?: Student;
   onLogout: () => void;
   theme: 'light' | 'dark';
@@ -71,6 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeModuleId,
   onSelectModule,
   role,
+  activeExecutiveName,
   activeStudent,
   onLogout,
   theme,
@@ -173,6 +175,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate mt-0.5">
             {role}
           </p>
+          {role === 'Placement Executive' && activeExecutiveName && (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+              {activeExecutiveName}
+            </p>
+          )}
           {role === 'Student' && activeStudent && (
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 font-mono">
               {activeStudent.id} · {activeStudent.name}

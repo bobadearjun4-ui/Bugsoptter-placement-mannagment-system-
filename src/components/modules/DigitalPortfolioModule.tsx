@@ -21,6 +21,7 @@ import {
 import {
   syncPublicPortfolio,
   updateStudentRecord,
+  updateStudentSelfFields,
 } from '../../services/firestoreService';
 
 interface DigitalPortfolioModuleProps {
@@ -160,7 +161,20 @@ export const DigitalPortfolioModule: React.FC<DigitalPortfolioModuleProps> = ({
         isPublic,
       };
 
-      await updateStudentRecord(updatedStudent);
+      if (role === 'Student') {
+        await updateStudentSelfFields(selectedStudent.id, {
+          education: updatedStudent.education,
+          skills,
+          projects: updatedStudent.projects,
+          certifications,
+          githubUrl: updatedStudent.githubUrl,
+          achievements: updatedStudent.achievements,
+          portfolioPublic: isPublic,
+          portfolioSlug: cleanSlug,
+        });
+      } else {
+        await updateStudentRecord(updatedStudent);
+      }
       await syncPublicPortfolio(publicRecord, currentUid);
       setSavedBanner(
         isPublic

@@ -26,6 +26,7 @@ import {
   createNotificationRecord,
   createResumeAnalysisRecord,
   updateStudentRecord,
+  updateStudentSelfFields,
 } from '../../services/firestoreService';
 
 interface AiResumeAnalyzerModuleProps {
@@ -131,14 +132,23 @@ export const AiResumeAnalyzerModule: React.FC<AiResumeAnalyzerModuleProps> = ({
         new Set([...(selectedStudent.skills ?? []), ...res.detectedTechnicalSkills])
       ).slice(0, 30);
 
-      await updateStudentRecord({
-        ...selectedStudent,
-        atsScore: Math.round(res.atsScore),
-        resumeScore: Math.round(res.qualityScore),
-        skills: mergedSkills,
-        resumeNotes:
-          res.recommendations[0] || selectedStudent.resumeNotes,
-      });
+      const nextResumeNotes = res.recommendations[0] || selectedStudent.resumeNotes;
+      if (role === 'Student') {
+        await updateStudentSelfFields(selectedStudent.id, {
+          atsScore: Math.round(res.atsScore),
+          resumeScore: Math.round(res.qualityScore),
+          skills: mergedSkills,
+          resumeNotes: nextResumeNotes,
+        });
+      } else {
+        await updateStudentRecord({
+          ...selectedStudent,
+          atsScore: Math.round(res.atsScore),
+          resumeScore: Math.round(res.qualityScore),
+          skills: mergedSkills,
+          resumeNotes: nextResumeNotes,
+        });
+      }
 
       await createNotificationRecord(
         {

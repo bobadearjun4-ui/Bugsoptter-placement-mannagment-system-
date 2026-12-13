@@ -39,11 +39,19 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   const [category, setCategory] = useState<NotificationCategory>('Announcement');
   const [targetRole, setTargetRole] = useState<'ALL' | UserRole>('ALL');
 
-  const canPostAnnouncement = role === 'Admin' || role === 'Placement Executive';
+  const isStaffAdmin = role === 'Admin';
+  const canPostAnnouncement = isStaffAdmin || role === 'Placement Executive';
 
   const visibleNotifications = useMemo(() => {
     const filtered = notifications.filter((n) => {
-      if (role === 'Admin' || role === 'Placement Executive') return true;
+      if (isStaffAdmin) return true;
+      if (role === 'Placement Executive') {
+        return (
+          n.targetRole === 'ALL' ||
+          n.targetRole === 'Placement Executive' ||
+          n.createdBy === currentUid
+        );
+      }
       if (role === 'Student') {
         if (n.targetStudentId && activeStudent) {
           return n.targetStudentId === activeStudent.id;

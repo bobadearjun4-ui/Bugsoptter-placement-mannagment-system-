@@ -11,15 +11,161 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
 const STORE_PATH = path.resolve(__dirname, '.bugspotter_server_store.json');
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+const LOCAL_DEV_SESSION_SECRET =
+  !IS_VERCEL && process.env.NODE_ENV !== 'production'
+    ? crypto.randomBytes(32).toString('hex')
+    : '';
+
+function getSessionSecret(): string | null {
+  const configured = process.env.SESSION_SECRET?.trim() ?? '';
+  if (configured.length >= 16) return configured;
+  if (LOCAL_DEV_SESSION_SECRET) return LOCAL_DEV_SESSION_SECRET;
+  return null;
+}
 
 const MODEL_ID = 'gemini-4-hydrogen';
+const BOOTSTRAPPED_ADMIN_EMAIL = 'bobadearjun4@gmail.com';
+
+const firebaseConfigPath = fs.existsSync(path.resolve(__dirname, 'firebase-applet-config.json'))
+  ? path.resolve(__dirname, 'firebase-applet-config.json')
+  : path.resolve(process.cwd(), 'firebase-applet-config.json');
+const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as {
+  projectId: string;
+  firestoreDatabaseId: string;
+};
 
 type RoleType = 'Admin' | 'Placement Executive' | 'Student';
+
+interface FirebaseTokenClaims {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  signInProvider: string;
+  name?: string;
+}
+
+let cachedCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+  if (cachedCerts && Date.now() < cachedCerts.expiresAt) {
+    return cachedCerts.certs;
+  }
+  const resp = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!resp.ok) {
+    throw new Error('Unable to fetch Firebase verification certificates.');
+  }
+  const certs = (await resp.json()) as Record<string, string>;
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const maxAgeMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 300_000;
+  cachedCerts = { certs, expiresAt: Date.now() + Math.min(maxAgeMs, 3600_000) };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<FirebaseTokenClaims | null> {
+  try {
+    const parts = idToken.split('.');
+    if (parts.length !== 3) return null;
+    const [headerB64, payloadB64, sigB64] = parts;
+    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+      alg?: string;
+      kid?: string;
+    };
+    if (header.alg !== 'RS256' || !header.kid) return null;
+
+    const certs = await getFirebasePublicCerts();
+    const pem = certs[header.kid];
+    if (!pem) return null;
+
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const valid = verifier.verify(pem, Buffer.from(sigB64, 'base64url'));
+    if (!valid) return null;
+
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      aud?: string;
+      iss?: string;
+      sub?: string;
+      exp?: number;
+      iat?: number;
+      email?: string;
+      email_verified?: boolean;
+      name?: string;
+      firebase?: { sign_in_provider?: string };
+    };
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      payload.aud !== firebaseConfig.projectId ||
+      payload.iss !== `https://securetoken.google.com/${firebaseConfig.projectId}` ||
+      !payload.sub ||
+      typeof payload.exp !== 'number' ||
+      payload.exp <= nowSec ||
+      typeof payload.iat !== 'number' ||
+      payload.iat > nowSec + 300
+    ) {
+      return null;
+    }
+
+    const signInProvider = payload.firebase?.sign_in_provider ?? '';
+    if (signInProvider === 'anonymous') return null;
+
+    return {
+      uid: payload.sub,
+      email: (payload.email ?? '').trim().toLowerCase(),
+      emailVerified: Boolean(payload.email_verified),
+      signInProvider,
+      name: payload.name,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchFirestoreTrustedUserProfile(
+  uid: string,
+  idToken: string
+): Promise<{ role: RoleType; executiveName?: string; linkedStudentId?: string } | null> {
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents/users/${encodeURIComponent(uid)}`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) return null;
+    const doc = (await resp.json()) as {
+      fields?: {
+        role?: { stringValue?: string };
+        executiveName?: { stringValue?: string };
+        linkedStudentId?: { stringValue?: string };
+      };
+    };
+    const roleVal = doc.fields?.role?.stringValue;
+    if (roleVal === 'Super Admin' || roleVal === 'Admin') {
+      return {
+        role: 'Admin',
+        executiveName: doc.fields?.executiveName?.stringValue,
+        linkedStudentId: doc.fields?.linkedStudentId?.stringValue,
+      };
+    }
+    if (roleVal === 'Placement Executive' || roleVal === 'Student') {
+      return {
+        role: roleVal,
+        executiveName: doc.fields?.executiveName?.stringValue,
+        linkedStudentId: doc.fields?.linkedStudentId?.stringValue,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 interface StudentCredentialRecord {
   studentId: string;
@@ -105,6 +251,10 @@ function createInitialStore(): ServerStore {
 }
 
 function loadStore(): ServerStore {
+  if (IS_VERCEL) {
+    // Do not read or write local deployment filesystem or /tmp on Vercel Serverless
+    return createInitialStore();
+  }
   try {
     if (fs.existsSync(STORE_PATH)) {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
@@ -124,9 +274,10 @@ function loadStore(): ServerStore {
   return initial;
 }
 
-function saveStore(store: ServerStore): void {
+function saveStore(storeData: ServerStore): void {
+  if (IS_VERCEL) return;
   try {
-    fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), { mode: 0o600 });
+    fs.writeFileSync(STORE_PATH, JSON.stringify(storeData, null, 2), { mode: 0o600 });
   } catch (err) {
     console.error('Failed to persist server store:', err);
   }
@@ -147,7 +298,9 @@ function appendAuditLog(entry: Omit<ServerAuditRecord, 'id' | 'timestampIso'>): 
   saveStore(store);
 }
 
-function signSessionToken(claims: Omit<SessionClaims, 'sid' | 'exp'>): string {
+function signSessionToken(claims: Omit<SessionClaims, 'sid' | 'exp'>): string | null {
+  const secret = getSessionSecret();
+  if (!secret) return null;
   const payload: SessionClaims = {
     ...claims,
     sid: crypto.randomBytes(12).toString('hex'),
@@ -155,19 +308,21 @@ function signSessionToken(claims: Omit<SessionClaims, 'sid' | 'exp'>): string {
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(encoded)
     .digest('base64url');
   return `${encoded}.${sig}`;
 }
 
 function verifySessionToken(token: string): SessionClaims | null {
+  const secret = getSessionSecret();
+  if (!secret) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
   if (!encoded || !sig) return null;
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(encoded)
     .digest('base64url');
   const sigBuf = Buffer.from(sig);
@@ -264,7 +419,14 @@ function isValidEmail(email: string): boolean {
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '8mb' }));
+const jsonParser = express.json({ limit: '8mb' });
+app.use((req, res, next) => {
+  if (req.body !== undefined) {
+    next();
+    return;
+  }
+  jsonParser(req, res, next);
+});
 
 // Security headers
 app.use((_req, res, next) => {
@@ -283,26 +445,82 @@ app.get('/api/auth/status', (_req, res) => {
   });
 });
 
-app.post('/api/auth/staff-login', (req, res) => {
+app.post('/api/auth/staff-login', async (req, res) => {
   const ip = req.ip || 'unknown';
   if (!checkRateLimit(`staff:${ip}`, 25, 5 * 60 * 1000)) {
     res.status(429).json({ error: 'Too many sign-in attempts. Please wait a few minutes.' });
     return;
   }
 
-  const role = req.body?.role;
+  const requestedRole = req.body?.role;
   const passcode = safeStr(req.body?.passcode, 128);
-  const googleEmail = safeStr(req.body?.googleEmail, 160).toLowerCase();
+  const firebaseIdToken =
+    typeof req.body?.firebaseIdToken === 'string' ? req.body.firebaseIdToken.trim() : '';
+  const executiveNameInput = safeStr(req.body?.executiveName, 100);
 
-  if (role !== 'Admin' && role !== 'Placement Executive') {
+  if (requestedRole !== 'Admin' && requestedRole !== 'Placement Executive') {
     res.status(400).json({ error: 'Invalid staff role.' });
     return;
   }
 
-  if (role === 'Admin') {
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim() ?? '';
-    const isBootstrappedGoogleAdmin = googleEmail === 'bobadearjun4@gmail.com';
-    if (!isBootstrappedGoogleAdmin) {
+  // Never trust client-supplied googleEmail or role overrides; require cryptographically verified Firebase ID token when using Google login
+  let verifiedFirebaseClaims: FirebaseTokenClaims | null = null;
+  let trustedProfile: {
+    role: RoleType;
+    executiveName?: string;
+    linkedStudentId?: string;
+  } | null = null;
+
+  if (firebaseIdToken) {
+    verifiedFirebaseClaims = await verifyFirebaseIdToken(firebaseIdToken);
+    if (!verifiedFirebaseClaims || !verifiedFirebaseClaims.emailVerified) {
+      res.status(401).json({
+        error: 'Verified non-anonymous Firebase authentication token required.',
+      });
+      return;
+    }
+    trustedProfile = await fetchFirestoreTrustedUserProfile(
+      verifiedFirebaseClaims.uid,
+      firebaseIdToken
+    );
+  }
+
+  let resolvedRole: RoleType = requestedRole;
+  let resolvedActorId =
+    resolvedRole === 'Placement Executive'
+      ? executiveNameInput || 'placement-executive'
+      : 'admin-console';
+
+  if (verifiedFirebaseClaims) {
+    const isBootstrappedAdmin =
+      verifiedFirebaseClaims.email === BOOTSTRAPPED_ADMIN_EMAIL;
+    if (isBootstrappedAdmin) {
+      resolvedRole = 'Admin';
+      resolvedActorId = verifiedFirebaseClaims.email;
+    } else if (trustedProfile) {
+      if (requestedRole === 'Admin' && trustedProfile.role !== 'Admin') {
+        res.status(403).json({
+          error: 'Access denied: your Firebase account does not hold Admin privileges.',
+        });
+        return;
+      }
+      if (requestedRole === 'Placement Executive' && trustedProfile.role !== 'Placement Executive') {
+        res.status(403).json({
+          error: 'Access denied: your Firebase account is not assigned as a Placement Executive.',
+        });
+        return;
+      }
+      resolvedRole = trustedProfile.role;
+      resolvedActorId = verifiedFirebaseClaims.email || verifiedFirebaseClaims.uid;
+    } else {
+      res.status(403).json({
+        error: `Account ${verifiedFirebaseClaims.email} has no assigned role in Firestore.`,
+      });
+      return;
+    }
+  } else {
+    if (requestedRole === 'Admin') {
+      const envPasscode = process.env.ADMIN_PASSCODE?.trim() ?? '';
       if (envPasscode) {
         const expectedBuf = Buffer.from(envPasscode, 'utf8');
         const actualBuf = Buffer.from(passcode, 'utf8');
@@ -335,23 +553,95 @@ app.post('/api/auth/staff-login', (req, res) => {
     }
   }
 
-  const actorId = googleEmail || (role === 'Admin' ? 'admin-console' : 'placement-executive');
   const token = signSessionToken({
-    role,
-    actorId,
-    displayName: role,
+    role: resolvedRole,
+    actorId: resolvedActorId,
+    displayName: trustedProfile?.executiveName || resolvedRole,
   });
+  if (!token) {
+    res.status(503).json({
+      error: 'Server configuration error: SESSION_SECRET environment variable (min 16 characters) is required.',
+    });
+    return;
+  }
 
   appendAuditLog({
-    actorRole: role,
-    actorId,
+    actorRole: resolvedRole,
+    actorId: resolvedActorId,
     action: 'STAFF_LOGIN',
     targetType: 'Session',
-    targetId: role,
-    details: `${role} signed in successfully.`,
+    targetId: resolvedRole,
+    details: `${resolvedRole} signed in successfully.`,
   });
 
-  res.json({ token, role, actorId });
+  res.json({
+    token,
+    role: resolvedRole,
+    actorId: resolvedActorId,
+    executiveName: trustedProfile?.executiveName,
+  });
+});
+
+app.post('/api/auth/firebase-session', async (req, res) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit(`fb-session:${ip}`, 30, 5 * 60 * 1000)) {
+    res.status(429).json({ error: 'Too many authentication attempts.' });
+    return;
+  }
+
+  const firebaseIdToken =
+    typeof req.body?.firebaseIdToken === 'string' ? req.body.firebaseIdToken.trim() : '';
+  if (!firebaseIdToken) {
+    res.status(400).json({ error: 'Firebase ID token is required.' });
+    return;
+  }
+
+  const claims = await verifyFirebaseIdToken(firebaseIdToken);
+  if (!claims || !claims.emailVerified) {
+    res.status(401).json({ error: 'Verified non-anonymous Firebase account required.' });
+    return;
+  }
+
+  const profile = await fetchFirestoreTrustedUserProfile(claims.uid, firebaseIdToken);
+  let resolvedRole: RoleType | null = null;
+  let executiveName: string | undefined;
+  let linkedStudentId: string | undefined;
+
+  if (claims.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+    resolvedRole = 'Admin';
+  } else if (profile) {
+    resolvedRole = profile.role;
+    executiveName = profile.executiveName;
+    linkedStudentId = profile.linkedStudentId;
+  }
+
+  if (!resolvedRole) {
+    res.status(403).json({
+      error: `Verified account ${claims.email} does not have an assigned role in Firestore.`,
+    });
+    return;
+  }
+
+  const token = signSessionToken({
+    role: resolvedRole,
+    actorId: resolvedRole === 'Student' && linkedStudentId ? linkedStudentId : claims.email || claims.uid,
+    displayName: executiveName || claims.name || resolvedRole,
+    studentId: resolvedRole === 'Student' ? linkedStudentId : undefined,
+  });
+  if (!token) {
+    res.status(503).json({
+      error: 'Server configuration error: SESSION_SECRET environment variable (min 16 characters) is required.',
+    });
+    return;
+  }
+
+  res.json({
+    token,
+    role: resolvedRole,
+    actorId: claims.email || claims.uid,
+    executiveName,
+    linkedStudentId,
+  });
 });
 
 app.post('/api/auth/admin-passcode', requireAuth(['Admin']), (req: AuthenticatedRequest, res) => {
@@ -364,7 +654,7 @@ app.post('/api/auth/admin-passcode', requireAuth(['Admin']), (req: Authenticated
   saveStore(store);
 
   appendAuditLog({
-    actorRole: 'Admin',
+    actorRole: req.session?.role ?? 'Admin',
     actorId: req.session?.actorId ?? 'admin',
     action: newPasscode ? 'ADMIN_PASSCODE_UPDATED' : 'ADMIN_PASSCODE_CLEARED',
     targetType: 'Security',
@@ -457,6 +747,12 @@ app.post('/api/auth/student-login', (req, res) => {
     displayName: matched.loginId,
     studentId: matched.studentId,
   });
+  if (!token) {
+    res.status(503).json({
+      error: 'Server configuration error: SESSION_SECRET environment variable (min 16 characters) is required.',
+    });
+    return;
+  }
 
   appendAuditLog({
     actorRole: 'Student',
@@ -1009,4 +1305,8 @@ async function startServer(): Promise<void> {
   });
 }
 
-void startServer();
+if (!IS_VERCEL) {
+  void startServer();
+}
+
+export default app;

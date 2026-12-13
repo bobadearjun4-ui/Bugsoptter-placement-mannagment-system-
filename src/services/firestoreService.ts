@@ -1,7 +1,6 @@
 import {
   collection,
   deleteDoc,
-  deleteField,
   doc,
   getDoc,
   limit,
@@ -10,9 +9,10 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
-import { signInAnonymously } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AuditLogEntry,
@@ -29,8 +29,12 @@ import {
   PublicPortfolio,
   ReadinessWeights,
   ResumeAnalysisRecord,
+  RoleAssignment,
   SCHEMA_LIMITS,
   Student,
+  UserAccount,
+  UserRole,
+  emailToAssignmentId,
 } from '../types/placement';
 import {
   SEED_ACTIVITIES,
@@ -45,6 +49,8 @@ import {
   SEED_RESUME_ANALYSES,
   SEED_STUDENTS,
 } from '../data/seedData';
+
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'bobadearjun4@gmail.com';
 
 export type PersistenceMode = 'firestore' | 'local';
 
@@ -237,18 +243,148 @@ function notifyLocalCollection(key: CollectionKey, state: LocalDatabaseState): v
   localListeners[key].forEach((cb) => cb([...list]));
 }
 
-export async function initPasswordlessSession(): Promise<{
+export interface TrustedFirebaseSession {
   mode: PersistenceMode;
   uid: string;
-}> {
+  trustedRole: UserRole | null;
+  executiveName?: string;
+  linkedStudentId?: string;
+  email?: string;
+  unprovisioned?: boolean;
+}
+
+export interface SubscriptionScope {
+  role: UserRole;
+  executiveName?: string;
+  studentId?: string;
+  assignedStudentIds?: string[];
+  uid?: string;
+}
+
+export async function resolveTrustedFirebaseSession(
+  user: User | null
+): Promise<TrustedFirebaseSession> {
+  if (!user || user.isAnonymous || !user.emailVerified) {
+    activeMode = 'local';
+    readLocalDb();
+    return { mode: 'local', uid: 'local-workspace', trustedRole: null };
+  }
+
+  const email = (user.email ?? '').trim().toLowerCase();
+  const isBootstrappedAdmin = email === BOOTSTRAPPED_ADMIN_EMAIL;
+
   try {
-    const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
-    activeMode = 'firestore';
-    return { mode: 'firestore', uid: user.uid };
+    const userRef = doc(db, 'users', user.uid);
+    const userSnap = await getDoc(userRef);
+
+    if (userSnap.exists()) {
+      const data = userSnap.data() as Omit<UserAccount, 'role'> & { role: string };
+      const rawRole: string = data.role;
+      const normalizedRole: UserRole =
+        isBootstrappedAdmin || rawRole === 'Super Admin'
+          ? 'Admin'
+          : (rawRole as UserRole);
+      if (data.role !== normalizedRole) {
+        await updateDoc(userRef, {
+          role: normalizedRole,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      activeMode = 'firestore';
+      return {
+        mode: 'firestore',
+        uid: user.uid,
+        trustedRole: normalizedRole,
+        executiveName: data.executiveName,
+        linkedStudentId: data.linkedStudentId,
+        email,
+      };
+    }
+
+    if (isBootstrappedAdmin) {
+      await setDoc(userRef, {
+        uid: user.uid,
+        email,
+        displayName: clampString(user.displayName || 'Admin', 120) || 'Admin',
+        role: 'Admin',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      activeMode = 'firestore';
+      return {
+        mode: 'firestore',
+        uid: user.uid,
+        trustedRole: 'Admin',
+        email,
+      };
+    }
+
+    if (email) {
+      const assignId = emailToAssignmentId(email);
+      const assignSnap = await getDoc(doc(db, 'roleAssignments', assignId));
+      if (assignSnap.exists()) {
+        const assign = assignSnap.data() as Omit<RoleAssignment, 'role'> & { role: string };
+        const rawAssignRole: string = assign.role;
+        const normalizedAssignRole: UserRole =
+          rawAssignRole === 'Super Admin' ? 'Admin' : (rawAssignRole as UserRole);
+        const userDocPayload: Record<string, unknown> = {
+          uid: user.uid,
+          email,
+          displayName:
+            clampString(assign.displayName || user.displayName || email, 120) || email,
+          role: normalizedAssignRole,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (assign.executiveName) {
+          userDocPayload.executiveName = clampString(assign.executiveName, 100);
+        }
+        if (assign.linkedStudentId) {
+          userDocPayload.linkedStudentId = clampString(assign.linkedStudentId, 32);
+        }
+        await setDoc(userRef, userDocPayload);
+        activeMode = 'firestore';
+        return {
+          mode: 'firestore',
+          uid: user.uid,
+          trustedRole: normalizedAssignRole,
+          executiveName: assign.executiveName,
+          linkedStudentId: assign.linkedStudentId,
+          email,
+        };
+      }
+    }
+
+    // Verified Google user has no provisioned role in Firestore: keep local fallback cleanly
+    activeMode = 'local';
+    readLocalDb();
+    return {
+      mode: 'local',
+      uid: 'local-workspace',
+      trustedRole: null,
+      email,
+      unprovisioned: true,
+    };
   } catch {
     activeMode = 'local';
     readLocalDb();
-    return { mode: 'local', uid: 'local-workspace' };
+    return {
+      mode: 'local',
+      uid: 'local-workspace',
+      trustedRole: null,
+      email,
+    };
+  }
+}
+
+export async function initPasswordlessSession(): Promise<TrustedFirebaseSession> {
+  try {
+    await auth.authStateReady();
+    return await resolveTrustedFirebaseSession(auth.currentUser);
+  } catch {
+    activeMode = 'local';
+    readLocalDb();
+    return { mode: 'local', uid: 'local-workspace', trustedRole: null };
   }
 }
 
@@ -274,9 +410,21 @@ function clampStringList(items: string[] | undefined, maxItems: number, maxLen =
     .slice(0, maxItems);
 }
 
+const STUDENT_SCOPED_COLLECTIONS = new Set<CollectionKey>([
+  'improvements',
+  'activities',
+  'applications',
+  'interviews',
+  'placements',
+  'resumeAnalyses',
+  'mockInterviews',
+  'publicPortfolios',
+]);
+
 export function subscribeCollection<T extends { id: string }>(
   collectionName: CollectionKey,
-  onData: (items: T[]) => void
+  onData: (items: T[]) => void,
+  scope?: SubscriptionScope
 ): () => void {
   if (activeMode === 'local') {
     const current = readLocalDb()[collectionName] as unknown as T[];
@@ -287,7 +435,172 @@ export function subscribeCollection<T extends { id: string }>(
     };
   }
 
+  const handleSnapshotError = (error: unknown) => {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'permission-denied') {
+      console.warn(`Firestore permission denied for ${collectionName}.`);
+      onData([]);
+      return;
+    }
+    activeMode = 'local';
+    const current = readLocalDb()[collectionName] as unknown as T[];
+    onData([...current]);
+    localListeners[collectionName].add(onData as (items: any[]) => void);
+  };
+
   const colRef = collection(db, collectionName);
+  const role = scope?.role ?? 'Admin';
+
+  if (collectionName === 'auditLogs' && role !== 'Admin') {
+    onData([]);
+    return () => {};
+  }
+
+  if (role === 'Student') {
+    const studentId = scope?.studentId?.trim() ?? '';
+    if (collectionName === 'students') {
+      if (!studentId) {
+        onData([]);
+        return () => {};
+      }
+      return onSnapshot(
+        doc(db, 'students', studentId),
+        (snap) => {
+          onData(snap.exists() ? [snap.data() as T] : []);
+        },
+        handleSnapshotError
+      );
+    }
+
+    if (STUDENT_SCOPED_COLLECTIONS.has(collectionName)) {
+      if (!studentId) {
+        onData([]);
+        return () => {};
+      }
+      const q = query(colRef, where('studentId', '==', studentId), limit(100));
+      return onSnapshot(
+        q,
+        (snapshot) => onData(snapshot.docs.map((d) => d.data() as T)),
+        handleSnapshotError
+      );
+    }
+
+    if (collectionName === 'notifications') {
+      const bucket = new Map<string, Map<string, T>>();
+      const emit = () => {
+        const merged = new Map<string, T>();
+        bucket.forEach((inner) => inner.forEach((val, id) => merged.set(id, val)));
+        onData(Array.from(merged.values()));
+      };
+      const unsubs: Array<() => void> = [];
+      const attach = (key: string, q: ReturnType<typeof query>) => {
+        bucket.set(key, new Map());
+        unsubs.push(
+          onSnapshot(
+            q,
+            (snapshot) => {
+              const nextMap = new Map<string, T>();
+              snapshot.docs.forEach((d) => {
+                const row = d.data() as T;
+                nextMap.set(row.id, row);
+              });
+              bucket.set(key, nextMap);
+              emit();
+            },
+            handleSnapshotError
+          )
+        );
+      };
+      attach('all', query(colRef, where('targetRole', '==', 'ALL'), limit(100)));
+      if (studentId) {
+        attach('self', query(colRef, where('targetStudentId', '==', studentId), limit(100)));
+      }
+      return () => unsubs.forEach((u) => u());
+    }
+  }
+
+  if (role === 'Placement Executive') {
+    if (collectionName === 'students') {
+      const execName = scope?.executiveName?.trim() ?? '';
+      if (!execName) {
+        onData([]);
+        return () => {};
+      }
+      const q = query(colRef, where('assignedExecutive', '==', execName), limit(200));
+      return onSnapshot(
+        q,
+        (snapshot) => onData(snapshot.docs.map((d) => d.data() as T)),
+        handleSnapshotError
+      );
+    }
+
+    if (STUDENT_SCOPED_COLLECTIONS.has(collectionName)) {
+      const ids = Array.from(new Set(scope?.assignedStudentIds ?? [])).filter(Boolean).slice(0, 40);
+      if (ids.length === 0) {
+        onData([]);
+        return () => {};
+      }
+      const perStudent = new Map<string, Map<string, T>>();
+      const emit = () => {
+        const merged = new Map<string, T>();
+        perStudent.forEach((inner) => inner.forEach((val, id) => merged.set(id, val)));
+        onData(Array.from(merged.values()));
+      };
+      const unsubs = ids.map((sid) => {
+        perStudent.set(sid, new Map());
+        const q = query(colRef, where('studentId', '==', sid), limit(100));
+        return onSnapshot(
+          q,
+          (snapshot) => {
+            const nextMap = new Map<string, T>();
+            snapshot.docs.forEach((d) => {
+              const row = d.data() as T;
+              nextMap.set(row.id, row);
+            });
+            perStudent.set(sid, nextMap);
+            emit();
+          },
+          handleSnapshotError
+        );
+      });
+      return () => unsubs.forEach((u) => u());
+    }
+
+    if (collectionName === 'notifications') {
+      const bucket = new Map<string, Map<string, T>>();
+      const emit = () => {
+        const merged = new Map<string, T>();
+        bucket.forEach((inner) => inner.forEach((val, id) => merged.set(id, val)));
+        onData(Array.from(merged.values()));
+      };
+      const unsubs: Array<() => void> = [];
+      const attach = (key: string, q: ReturnType<typeof query>) => {
+        bucket.set(key, new Map());
+        unsubs.push(
+          onSnapshot(
+            q,
+            (snapshot) => {
+              const nextMap = new Map<string, T>();
+              snapshot.docs.forEach((d) => {
+                const row = d.data() as T;
+                nextMap.set(row.id, row);
+              });
+              bucket.set(key, nextMap);
+              emit();
+            },
+            handleSnapshotError
+          )
+        );
+      };
+      attach('all', query(colRef, where('targetRole', '==', 'ALL'), limit(100)));
+      attach('exec', query(colRef, where('targetRole', '==', 'Placement Executive'), limit(100)));
+      if (scope?.uid) {
+        attach('mine', query(colRef, where('createdBy', '==', scope.uid), limit(100)));
+      }
+      return () => unsubs.forEach((u) => u());
+    }
+  }
+
   const q = query(colRef, limit(200));
 
   return onSnapshot(
@@ -296,12 +609,7 @@ export function subscribeCollection<T extends { id: string }>(
       const records = snapshot.docs.map((d) => d.data() as T);
       onData(records);
     },
-    () => {
-      activeMode = 'local';
-      const current = readLocalDb()[collectionName] as unknown as T[];
-      onData([...current]);
-      localListeners[collectionName].add(onData as (items: any[]) => void);
-    }
+    handleSnapshotError
   );
 }
 
@@ -408,7 +716,82 @@ export async function updateStudentRecord(student: Student): Promise<void> {
     const { id: _id, ...mutableFields } = clean;
     await updateDoc(doc(db, 'students', clean.id), {
       ...mutableFields,
-      loginPassword: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateStudentSelfFields(
+  studentId: string,
+  fields: Partial<
+    Pick<
+      Student,
+      | 'education'
+      | 'skills'
+      | 'projects'
+      | 'certifications'
+      | 'githubUrl'
+      | 'achievements'
+      | 'atsScore'
+      | 'resumeScore'
+      | 'mockInterviewScore'
+      | 'resumeNotes'
+      | 'portfolioPublic'
+      | 'portfolioSlug'
+    >
+  >
+): Promise<void> {
+  const cleanPatch: Record<string, unknown> = {};
+  if (fields.education !== undefined) cleanPatch.education = clampString(fields.education, 200);
+  if (fields.skills !== undefined) cleanPatch.skills = clampStringList(fields.skills, 30, 50);
+  if (fields.projects !== undefined) cleanPatch.projects = clampString(fields.projects, 1500);
+  if (fields.certifications !== undefined) {
+    cleanPatch.certifications = clampStringList(fields.certifications, 20, 80);
+  }
+  if (fields.githubUrl !== undefined) {
+    cleanPatch.githubUrl = clampString(fields.githubUrl, SCHEMA_LIMITS.URL_MAX);
+  }
+  if (fields.achievements !== undefined) {
+    cleanPatch.achievements = clampString(fields.achievements, 1000);
+  }
+  if (typeof fields.atsScore === 'number') {
+    cleanPatch.atsScore = clampNumber(fields.atsScore, 0, 100);
+  }
+  if (typeof fields.resumeScore === 'number') {
+    cleanPatch.resumeScore = clampNumber(fields.resumeScore, 0, 100);
+  }
+  if (typeof fields.mockInterviewScore === 'number') {
+    cleanPatch.mockInterviewScore = clampNumber(fields.mockInterviewScore, 0, 100);
+  }
+  if (fields.resumeNotes !== undefined) {
+    cleanPatch.resumeNotes = clampString(fields.resumeNotes, SCHEMA_LIMITS.SHORT_NOTES_MAX);
+  }
+  if (typeof fields.portfolioPublic === 'boolean') {
+    cleanPatch.portfolioPublic = fields.portfolioPublic;
+  }
+  if (fields.portfolioSlug !== undefined) {
+    cleanPatch.portfolioSlug = clampString(
+      fields.portfolioSlug.replace(/[^a-zA-Z0-9_-]/g, '-'),
+      64
+    );
+  }
+
+  if (activeMode === 'local') {
+    const dbState = readLocalDb();
+    dbState.students = dbState.students.map((s) =>
+      s.id === studentId ? { ...s, ...(cleanPatch as Partial<Student>) } : s
+    );
+    writeLocalDb(dbState);
+    notifyLocalCollection('students', dbState);
+    return;
+  }
+
+  const path = `students/${studentId}`;
+  try {
+    await updateDoc(doc(db, 'students', studentId), {
+      ...cleanPatch,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1500,5 +1883,116 @@ export async function seedCollectionBatch(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'batch_seed');
+  }
+}
+
+// ==================== RBAC DIRECTORY (ADMIN) ====================
+
+export function subscribeRoleAssignments(
+  onData: (items: RoleAssignment[]) => void
+): () => void {
+  if (activeMode === 'local') {
+    onData([]);
+    return () => {};
+  }
+  const q = query(collection(db, 'roleAssignments'), limit(150));
+  return onSnapshot(
+    q,
+    (snap) => onData(snap.docs.map((d) => d.data() as RoleAssignment)),
+    () => onData([])
+  );
+}
+
+export function subscribeUsersDirectory(
+  onData: (items: UserAccount[]) => void
+): () => void {
+  if (activeMode === 'local') {
+    onData([]);
+    return () => {};
+  }
+  const q = query(collection(db, 'users'), limit(150));
+  return onSnapshot(
+    q,
+    (snap) => onData(snap.docs.map((d) => d.data() as UserAccount)),
+    () => onData([])
+  );
+}
+
+export async function saveRoleAssignment(
+  assignment: Omit<RoleAssignment, 'id'>,
+  uid: string
+): Promise<void> {
+  const email = clampString(assignment.email, 160).toLowerCase();
+  const id = emailToAssignmentId(email);
+  const payload: Record<string, unknown> = {
+    id,
+    email,
+    displayName: clampString(assignment.displayName || email, 120) || email,
+    role: assignment.role,
+    createdBy: uid,
+    updatedAt: serverTimestamp(),
+  };
+  if (assignment.role === 'Placement Executive' && assignment.executiveName) {
+    payload.executiveName = clampString(assignment.executiveName, 100);
+  }
+  if (assignment.role === 'Student' && assignment.linkedStudentId) {
+    payload.linkedStudentId = clampString(assignment.linkedStudentId, 32);
+  }
+
+  if (activeMode === 'local') {
+    throw new Error('Sign in with Google (Admin) to manage live Firestore RBAC accounts.');
+  }
+
+  const path = `roleAssignments/${id}`;
+  try {
+    const existingSnap = await getDoc(doc(db, 'roleAssignments', id));
+    if (existingSnap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        displayName: payload.displayName,
+        role: payload.role,
+        updatedAt: serverTimestamp(),
+      };
+      if (payload.executiveName !== undefined) updatePayload.executiveName = payload.executiveName;
+      if (payload.linkedStudentId !== undefined) updatePayload.linkedStudentId = payload.linkedStudentId;
+      await updateDoc(doc(db, 'roleAssignments', id), updatePayload);
+    } else {
+      await setDoc(doc(db, 'roleAssignments', id), {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteRoleAssignment(id: string): Promise<void> {
+  if (activeMode === 'local') return;
+  const path = `roleAssignments/${id}`;
+  try {
+    await deleteDoc(doc(db, 'roleAssignments', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateUserAccountRole(account: UserAccount): Promise<void> {
+  if (activeMode === 'local') return;
+  const path = `users/${account.uid}`;
+  try {
+    const patch: Record<string, unknown> = {
+      displayName: clampString(account.displayName, 120),
+      role: account.role,
+      updatedAt: serverTimestamp(),
+    };
+    if (account.executiveName !== undefined) {
+      patch.executiveName = clampString(account.executiveName, 100);
+    }
+    if (account.linkedStudentId !== undefined) {
+      patch.linkedStudentId = clampString(account.linkedStudentId, 32);
+    }
+    await updateDoc(doc(db, 'users', account.uid), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

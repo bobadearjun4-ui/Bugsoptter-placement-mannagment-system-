@@ -26,6 +26,7 @@ import {
 import {
   createMockInterviewRecord,
   updateStudentRecord,
+  updateStudentSelfFields,
 } from '../../services/firestoreService';
 
 interface AiMockInterviewModuleProps {
@@ -137,10 +138,16 @@ export const AiMockInterviewModule: React.FC<AiMockInterviewModuleProps> = ({
       const newAvg = Math.round(
         updatedAll.reduce((sum, item) => sum + item.overallScore, 0) / updatedAll.length
       );
-      await updateStudentRecord({
-        ...selectedStudent,
-        mockInterviewScore: newAvg,
-      });
+      if (role === 'Student') {
+        await updateStudentSelfFields(selectedStudent.id, {
+          mockInterviewScore: newAvg,
+        });
+      } else {
+        await updateStudentRecord({
+          ...selectedStudent,
+          mockInterviewScore: newAvg,
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to evaluate answer.');
     } finally {

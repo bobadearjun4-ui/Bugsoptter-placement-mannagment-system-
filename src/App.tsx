@@ -5,8 +5,12 @@
 
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Database, LogOut, Menu, Plus } from 'lucide-react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import type { User } from 'firebase/auth';
+import { auth } from './firebase';
 import {
   AuditLogEntry,
+  DEFAULT_EXECUTIVES,
   DEFAULT_READINESS_WEIGHTS,
   ImprovementItem,
   InterviewRecord,
@@ -40,14 +44,21 @@ import {
   SEED_STUDENTS,
 } from './data/seedData';
 import {
+  PersistenceMode,
+  TrustedFirebaseSession,
   createStudentRecord,
   deleteStudentRecord,
   initPasswordlessSession,
+  resolveTrustedFirebaseSession,
   seedCollectionBatch,
   subscribeCollection,
   updateStudentRecord,
 } from './services/firestoreService';
-import { setAuthBearerToken, staffLoginApi } from './services/apiClient';
+import {
+  firebaseSessionApi,
+  setAuthBearerToken,
+  staffLoginApi,
+} from './services/apiClient';
 import { Sidebar } from './components/Sidebar';
 import { RoleSelectHome } from './components/RoleSelectHome';
 import { StatCards } from './components/StatCards';
@@ -148,8 +159,9 @@ const THEME_STORAGE_KEY = 'bug_spotter_theme_v1';
 const SESSION_STORAGE_KEY = 'bug_spotter_session_v1';
 
 interface SavedSession {
-  role: UserRole;
+  role: 'Admin' | 'Placement Executive';
   studentId: string;
+  executiveName?: string;
 }
 
 function loadInitialTheme(): 'light' | 'dark' {
@@ -169,7 +181,14 @@ function loadInitialSession(): SavedSession | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SavedSession>;
     if (parsed.role === 'Admin' || parsed.role === 'Placement Executive') {
-      return { role: parsed.role, studentId: '' };
+      return {
+        role: parsed.role,
+        studentId: '',
+        executiveName:
+          typeof parsed.executiveName === 'string' && parsed.executiveName.trim()
+            ? parsed.executiveName.trim()
+            : undefined,
+      };
     }
   } catch {
     // Ignore localStorage restrictions
@@ -200,9 +219,14 @@ export default function App() {
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     initialSession?.studentId ?? ''
   );
+  const [activeExecutiveName, setActiveExecutiveName] = useState<string>(
+    initialSession?.executiveName ?? DEFAULT_EXECUTIVES[0]
+  );
 
   const [sessionReady, setSessionReady] = useState(false);
   const [sessionUid, setSessionUid] = useState('local-workspace');
+  const [authProviderMode, setAuthProviderMode] = useState<PersistenceMode>('local');
+  const [unprovisionedNotice, setUnprovisionedNotice] = useState<string>('');
 
   // Collections
   const [students, setStudents] = useState<Student[]>([]);
@@ -249,69 +273,173 @@ export default function App() {
     }
   }, [theme]);
 
-  // Persist lightweight staff role preference (never stores tokens or passwords)
+  // Persist lightweight local staff role preference (never stores tokens or passwords)
   useEffect(() => {
     try {
-      if (!hasEnteredRole || (role !== 'Admin' && role !== 'Placement Executive')) {
-        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      if (
+        !hasEnteredRole ||
+        authProviderMode === 'firestore' ||
+        (role !== 'Admin' && role !== 'Placement Executive')
+      ) {
+        if (!hasEnteredRole || role === 'Student') {
+          window.localStorage.removeItem(SESSION_STORAGE_KEY);
+        }
       } else {
         window.localStorage.setItem(
           SESSION_STORAGE_KEY,
-          JSON.stringify({ role, studentId: '' })
+          JSON.stringify({
+            role,
+            studentId: '',
+            executiveName: role === 'Placement Executive' ? activeExecutiveName : undefined,
+          })
         );
       }
     } catch {
       // Ignore localStorage restrictions
     }
-  }, [hasEnteredRole, role]);
+  }, [hasEnteredRole, role, activeExecutiveName, authProviderMode]);
 
-  // Bootstrap Firestore session + restore server Bearer token if staff session had no passcode
+  // Bootstrap reactive Firebase Auth listener + local fallback restore (no signInAnonymously)
   useEffect(() => {
     let active = true;
-    initPasswordlessSession().then(async (res) => {
+
+    const applyResolvedSession = async (
+      res: TrustedFirebaseSession,
+      fbUser: User | null,
+      isInitial: boolean
+    ) => {
       if (!active) return;
       setSessionUid(res.uid);
-      if (
-        initialSession &&
-        (initialSession.role === 'Admin' || initialSession.role === 'Placement Executive')
-      ) {
+      setAuthProviderMode(res.mode);
+
+      if (res.mode === 'firestore' && res.trustedRole && fbUser) {
+        setUnprovisionedNotice('');
         try {
-          await staffLoginApi({ role: initialSession.role });
-          if (active) {
-            setRole(initialSession.role);
-            setHasEnteredRole(true);
-          }
+          const idToken = await fbUser.getIdToken();
+          await firebaseSessionApi(idToken);
         } catch {
-          if (active) setHasEnteredRole(false);
+          // Non-fatal if Express session endpoint is unreachable; Firestore sync remains active
+        }
+        if (!active) return;
+        setRole(res.trustedRole);
+        if (res.trustedRole === 'Placement Executive') {
+          setActiveExecutiveName(res.executiveName ?? '');
+        }
+        if (res.trustedRole === 'Student') {
+          setSelectedStudentId(res.linkedStudentId ?? '');
+        } else {
+          setSelectedStudentId('');
+        }
+        setHasEnteredRole(true);
+      } else if (res.unprovisioned) {
+        setUnprovisionedNotice(
+          `Verified account ${res.email ?? ''} has no assigned role in Firestore yet. Ask your Admin to provision it in Governance & Security, or use local demo access below.`
+        );
+      } else {
+        setUnprovisionedNotice('');
+        if (
+          isInitial &&
+          initialSession &&
+          (initialSession.role === 'Admin' || initialSession.role === 'Placement Executive')
+        ) {
+          try {
+            await staffLoginApi({
+              role: initialSession.role,
+              executiveName: initialSession.executiveName,
+            });
+            if (active) {
+              setRole(initialSession.role);
+              if (initialSession.executiveName) {
+                setActiveExecutiveName(initialSession.executiveName);
+              }
+              setHasEnteredRole(true);
+            }
+          } catch {
+            if (active) setHasEnteredRole(false);
+          }
         }
       }
+
       if (active) setSessionReady(true);
+    };
+
+    initPasswordlessSession().then((res) => {
+      void applyResolvedSession(res, auth.currentUser, true);
     });
+
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      void (async () => {
+        const res = await resolveTrustedFirebaseSession(fbUser);
+        await applyResolvedSession(res, fbUser, false);
+      })();
+    });
+
     return () => {
       active = false;
+      unsubAuth();
     };
   }, [initialSession]);
 
-  // Collection subscriptions
+  // Step 1: Subscribe to scoped students directory
   useEffect(() => {
     if (!sessionReady) return;
 
+    const unsubStudents = subscribeCollection<Student>(
+      'students',
+      (rows) => setStudents([...rows].sort((a, b) => a.id.localeCompare(b.id))),
+      {
+        role,
+        executiveName: activeExecutiveName,
+        studentId: selectedStudentId,
+        uid: sessionUid,
+      }
+    );
+
+    return () => {
+      unsubStudents();
+    };
+  }, [sessionReady, authProviderMode, sessionUid, role, activeExecutiveName, selectedStudentId]);
+
+  const assignedStudentIds = useMemo(
+    () =>
+      role === 'Placement Executive'
+        ? students
+            .filter((s) => !activeExecutiveName || s.assignedExecutive === activeExecutiveName)
+            .map((s) => s.id)
+        : [],
+    [role, students, activeExecutiveName]
+  );
+
+  const assignedStudentIdsKey = useMemo(
+    () => assignedStudentIds.join(','),
+    [assignedStudentIds]
+  );
+
+  // Step 2: Subscribe to child & shared collections scoped to trusted role + assigned students
+  useEffect(() => {
+    if (!sessionReady) return;
+
+    const scope = {
+      role,
+      executiveName: activeExecutiveName,
+      studentId: selectedStudentId,
+      assignedStudentIds: assignedStudentIdsKey ? assignedStudentIdsKey.split(',') : [],
+      uid: sessionUid,
+    };
+
     const unsubs = [
-      subscribeCollection<Student>('students', (rows) =>
-        setStudents([...rows].sort((a, b) => a.id.localeCompare(b.id)))
-      ),
-      subscribeCollection<ImprovementItem>('improvements', setImprovements),
-      subscribeCollection<JobSearchActivity>('activities', setActivities),
-      subscribeCollection<JobApplication>('applications', setApplications),
-      subscribeCollection<InterviewRecord>('interviews', setInterviews),
-      subscribeCollection<MarketUpdate>('marketUpdates', setMarketUpdates),
-      subscribeCollection<PlacementRecord>('placements', setPlacements),
-      subscribeCollection<JobOpening>('jobOpenings', setJobOpenings),
-      subscribeCollection<ResumeAnalysisRecord>('resumeAnalyses', setResumeAnalyses),
-      subscribeCollection<MockInterviewRecord>('mockInterviews', setMockInterviews),
-      subscribeCollection<ReadinessWeights>('settings', setSettingsDocs),
-      subscribeCollection<NotificationItem>('notifications', setNotifications),
-      subscribeCollection<AuditLogEntry>('auditLogs', setAuditLogs),
+      subscribeCollection<ImprovementItem>('improvements', setImprovements, scope),
+      subscribeCollection<JobSearchActivity>('activities', setActivities, scope),
+      subscribeCollection<JobApplication>('applications', setApplications, scope),
+      subscribeCollection<InterviewRecord>('interviews', setInterviews, scope),
+      subscribeCollection<MarketUpdate>('marketUpdates', setMarketUpdates, scope),
+      subscribeCollection<PlacementRecord>('placements', setPlacements, scope),
+      subscribeCollection<JobOpening>('jobOpenings', setJobOpenings, scope),
+      subscribeCollection<ResumeAnalysisRecord>('resumeAnalyses', setResumeAnalyses, scope),
+      subscribeCollection<MockInterviewRecord>('mockInterviews', setMockInterviews, scope),
+      subscribeCollection<ReadinessWeights>('settings', setSettingsDocs, scope),
+      subscribeCollection<NotificationItem>('notifications', setNotifications, scope),
+      subscribeCollection<AuditLogEntry>('auditLogs', setAuditLogs, scope),
     ];
 
     return () => {
@@ -319,7 +447,15 @@ export default function App() {
         unsub();
       }
     };
-  }, [sessionReady]);
+  }, [
+    sessionReady,
+    authProviderMode,
+    sessionUid,
+    role,
+    activeExecutiveName,
+    selectedStudentId,
+    assignedStudentIdsKey,
+  ]);
 
   const readinessWeights = useMemo(() => {
     return (
@@ -328,8 +464,10 @@ export default function App() {
     );
   }, [settingsDocs]);
 
+  const isStaffAdmin = role === 'Admin';
+  const isExecutiveView = role === 'Placement Executive';
   const isStudentView = role === 'Student';
-  const canAddOrEdit = role === 'Admin' || role === 'Placement Executive';
+  const canAddOrEdit = isStaffAdmin || isExecutiveView;
 
   const activeStudentProfile = useMemo(() => {
     if (!isStudentView || !selectedStudentId) return undefined;
@@ -338,46 +476,62 @@ export default function App() {
 
   const scopedStudents = useMemo(() => {
     if (isStudentView) return activeStudentProfile ? [activeStudentProfile] : [];
+    if (isExecutiveView) {
+      if (!activeExecutiveName) return [];
+      return students.filter((s) => s.assignedExecutive === activeExecutiveName);
+    }
     return students;
-  }, [isStudentView, students, activeStudentProfile]);
+  }, [isStudentView, isExecutiveView, students, activeStudentProfile, activeExecutiveName]);
+
+  const scopedStudentIdSet = useMemo(
+    () => new Set(scopedStudents.map((s) => s.id)),
+    [scopedStudents]
+  );
+
+  const shouldScopeByStudentSet = isStudentView || isExecutiveView;
 
   const scopedImprovements = useMemo(() => {
-    if (!isStudentView) return improvements;
-    if (!activeStudentProfile) return [];
-    return improvements.filter((i) => i.studentId === activeStudentProfile.id);
-  }, [isStudentView, improvements, activeStudentProfile]);
+    if (!shouldScopeByStudentSet) return improvements;
+    return improvements.filter((i) => scopedStudentIdSet.has(i.studentId));
+  }, [shouldScopeByStudentSet, improvements, scopedStudentIdSet]);
 
   const scopedActivities = useMemo(() => {
-    if (!isStudentView) return activities;
-    if (!activeStudentProfile) return [];
-    return activities.filter((a) => a.studentId === activeStudentProfile.id);
-  }, [isStudentView, activities, activeStudentProfile]);
+    if (!shouldScopeByStudentSet) return activities;
+    return activities.filter((a) => scopedStudentIdSet.has(a.studentId));
+  }, [shouldScopeByStudentSet, activities, scopedStudentIdSet]);
 
   const scopedApplications = useMemo(() => {
-    if (!isStudentView) return applications;
-    if (!activeStudentProfile) return [];
-    return applications.filter((a) => a.studentId === activeStudentProfile.id);
-  }, [isStudentView, applications, activeStudentProfile]);
+    if (!shouldScopeByStudentSet) return applications;
+    return applications.filter((a) => scopedStudentIdSet.has(a.studentId));
+  }, [shouldScopeByStudentSet, applications, scopedStudentIdSet]);
 
   const scopedInterviews = useMemo(() => {
-    if (!isStudentView) return interviews;
-    if (!activeStudentProfile) return [];
-    return interviews.filter((i) => i.studentId === activeStudentProfile.id);
-  }, [isStudentView, interviews, activeStudentProfile]);
+    if (!shouldScopeByStudentSet) return interviews;
+    return interviews.filter((i) => scopedStudentIdSet.has(i.studentId));
+  }, [shouldScopeByStudentSet, interviews, scopedStudentIdSet]);
 
   const scopedPlacements = useMemo(() => {
-    if (!isStudentView) return placements;
-    if (!activeStudentProfile) return [];
-    return placements.filter((p) => p.studentId === activeStudentProfile.id);
-  }, [isStudentView, placements, activeStudentProfile]);
+    if (!shouldScopeByStudentSet) return placements;
+    return placements.filter((p) => scopedStudentIdSet.has(p.studentId));
+  }, [shouldScopeByStudentSet, placements, scopedStudentIdSet]);
+
+  const scopedResumeAnalyses = useMemo(() => {
+    if (!shouldScopeByStudentSet) return resumeAnalyses;
+    return resumeAnalyses.filter((r) => scopedStudentIdSet.has(r.studentId));
+  }, [shouldScopeByStudentSet, resumeAnalyses, scopedStudentIdSet]);
+
+  const scopedMockInterviews = useMemo(() => {
+    if (!shouldScopeByStudentSet) return mockInterviews;
+    return mockInterviews.filter((m) => scopedStudentIdSet.has(m.studentId));
+  }, [shouldScopeByStudentSet, mockInterviews, scopedStudentIdSet]);
 
   const availableTechnologies = useMemo(() => {
-    return Array.from(new Set(students.map((s) => s.technology))).sort();
-  }, [students]);
+    return Array.from(new Set(scopedStudents.map((s) => s.technology))).sort();
+  }, [scopedStudents]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return students.filter((student) => {
+    return scopedStudents.filter((student) => {
       if (technologyFilter !== 'ALL' && student.technology !== technologyFilter) {
         return false;
       }
@@ -392,17 +546,32 @@ export default function App() {
         student.email.toLowerCase().includes(q)
       );
     });
-  }, [students, searchQuery, technologyFilter, stageFilter]);
+  }, [scopedStudents, searchQuery, technologyFilter, stageFilter]);
 
   const viewingStudent = useMemo(
-    () => students.find((s) => s.id === viewingStudentId) ?? null,
-    [students, viewingStudentId]
+    () => scopedStudents.find((s) => s.id === viewingStudentId) ?? null,
+    [scopedStudents, viewingStudentId]
   );
 
   const nextStudentId = useMemo(() => generateNextStudentId(students), [students]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setAuthBearerToken(null);
+    try {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    if (auth.currentUser) {
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore signOut error
+      }
+    }
+    setAuthProviderMode('local');
+    setSessionUid('local-workspace');
+    setUnprovisionedNotice('');
     setFormOpen(false);
     setEditingStudent(null);
     setViewingStudentId(null);
@@ -410,6 +579,7 @@ export default function App() {
     setMobileMenuOpen(false);
     setActiveModuleId(1);
     setSelectedStudentId('');
+    setActiveExecutiveName(DEFAULT_EXECUTIVES[0]);
     setHasEnteredRole(false);
   };
 
@@ -424,7 +594,7 @@ export default function App() {
   };
 
   const handleAdvanceStage = async (studentId: string, delta: 1 | -1) => {
-    const target = students.find((s) => s.id === studentId);
+    const target = scopedStudents.find((s) => s.id === studentId);
     if (!target) return;
     const currentIndex = getStageIndex(target.stage);
     const nextIndex = Math.min(
@@ -504,8 +674,14 @@ export default function App() {
     return (
       <RoleSelectHome
         students={students}
-        onEnterRole={(chosenRole) => {
+        unprovisionedNotice={unprovisionedNotice}
+        onEnterRole={(chosenRole, _actorId, executiveName) => {
           setRole(chosenRole);
+          setActiveExecutiveName(
+            chosenRole === 'Placement Executive'
+              ? executiveName ?? DEFAULT_EXECUTIVES[0]
+              : ''
+          );
           setSelectedStudentId('');
           setActiveModuleId(1);
           setHasEnteredRole(true);
@@ -527,7 +703,7 @@ export default function App() {
     role === 'Admin'
       ? 'Placement Admin'
       : role === 'Placement Executive'
-      ? 'Placement Executive'
+      ? activeExecutiveName || 'Placement Executive'
       : activeStudentProfile?.name ?? 'Student';
 
   return (
@@ -536,8 +712,11 @@ export default function App() {
         activeModuleId={activeModuleId}
         onSelectModule={setActiveModuleId}
         role={role}
+        activeExecutiveName={activeExecutiveName}
         activeStudent={activeStudentProfile}
-        onLogout={handleLogout}
+        onLogout={() => {
+          void handleLogout();
+        }}
         theme={theme}
         onToggleTheme={() => setTheme((p) => (p === 'dark' ? 'light' : 'dark'))}
         mobileOpen={mobileMenuOpen}
@@ -560,6 +739,8 @@ export default function App() {
               <span className="text-slate-400 dark:text-slate-500 hidden sm:inline whitespace-nowrap">
                 {role === 'Student' && activeStudentProfile
                   ? `${activeStudentProfile.name} (${activeStudentProfile.id})`
+                  : role === 'Placement Executive' && activeExecutiveName
+                  ? `${role} · ${activeExecutiveName}`
                   : role}
               </span>
               <span
@@ -575,7 +756,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {canAddOrEdit && students.length === 0 && (
+            {isStaffAdmin && students.length === 0 && (
               <button
                 type="button"
                 onClick={handleSeedDemoData}
@@ -607,13 +788,15 @@ export default function App() {
               currentUid={sessionUid}
               activeStudent={activeStudentProfile}
               notifications={notifications}
-              interviews={interviews}
+              interviews={scopedInterviews}
               jobOpenings={jobOpenings}
             />
 
             <button
               type="button"
-              onClick={handleLogout}
+              onClick={() => {
+                void handleLogout();
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -629,9 +812,9 @@ export default function App() {
               <StudentSelfView student={activeStudentProfile} />
             ) : (
               <>
-                <StatCards students={students} />
+                <StatCards students={scopedStudents} />
 
-                {students.length === 0 && canAddOrEdit && (
+                {scopedStudents.length === 0 && isStaffAdmin && (
                   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                       <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -655,7 +838,7 @@ export default function App() {
 
                 <StudentTable
                   students={filteredStudents}
-                  totalCount={students.length}
+                  totalCount={scopedStudents.length}
                   role={role}
                   searchQuery={searchQuery}
                   onSearchChange={setSearchQuery}
@@ -731,7 +914,7 @@ export default function App() {
                 students={scopedStudents}
                 activities={scopedActivities}
                 applications={scopedApplications}
-                mockInterviews={mockInterviews}
+                mockInterviews={scopedMockInterviews}
                 readinessWeights={readinessWeights}
                 role={role}
               />
@@ -789,7 +972,7 @@ export default function App() {
                 applications={scopedApplications}
                 interviews={scopedInterviews}
                 placements={scopedPlacements}
-                mockInterviews={mockInterviews}
+                mockInterviews={scopedMockInterviews}
                 readinessWeights={readinessWeights}
                 role={role}
               />
@@ -798,7 +981,7 @@ export default function App() {
             {activeModule.id === 13 && (
               <AiResumeAnalyzerModule
                 students={scopedStudents}
-                resumeAnalyses={resumeAnalyses}
+                resumeAnalyses={scopedResumeAnalyses}
                 role={role}
                 currentUid={sessionUid}
               />
@@ -810,7 +993,7 @@ export default function App() {
                 jobOpenings={jobOpenings}
                 activities={scopedActivities}
                 applications={scopedApplications}
-                mockInterviews={mockInterviews}
+                mockInterviews={scopedMockInterviews}
                 readinessWeights={readinessWeights}
                 role={role}
                 currentUid={sessionUid}
@@ -820,7 +1003,7 @@ export default function App() {
             {activeModule.id === 15 && (
               <AiMockInterviewModule
                 students={scopedStudents}
-                mockInterviews={mockInterviews}
+                mockInterviews={scopedMockInterviews}
                 role={role}
                 currentUid={sessionUid}
               />
@@ -843,7 +1026,7 @@ export default function App() {
                 students={scopedStudents}
                 activities={scopedActivities}
                 applications={scopedApplications}
-                mockInterviews={mockInterviews}
+                mockInterviews={scopedMockInterviews}
                 placements={scopedPlacements}
                 readinessWeights={readinessWeights}
                 role={role}
@@ -851,12 +1034,15 @@ export default function App() {
               />
             )}
 
-            {activeModule.id === 19 && role === 'Admin' && (
+            {activeModule.id === 19 && isStaffAdmin && (
               <GovernanceSecurityModule
+                role={role}
+                authMode={authProviderMode}
                 currentUid={sessionUid}
                 actorName={actorName}
                 readinessWeights={readinessWeights}
                 auditLogs={auditLogs}
+                students={students}
               />
             )}
           </Suspense>
@@ -869,6 +1055,7 @@ export default function App() {
           isOpen={formOpen}
           mode={formMode}
           role={role}
+          activeExecutiveName={activeExecutiveName}
           initialStudent={editingStudent}
           existingStudents={students}
           nextStudentId={nextStudentId}
@@ -890,7 +1077,7 @@ export default function App() {
       />
 
       {/* Delete Confirmation Modal (Admin Only) */}
-      {role === 'Admin' && (
+      {isStaffAdmin && (
         <DeleteConfirmModal
           student={deletingStudent}
           onCancel={() => setDeletingStudent(null)}

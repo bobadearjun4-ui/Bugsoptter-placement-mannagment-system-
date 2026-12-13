@@ -11,18 +11,29 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react';
-import { signInWithPopup } from 'firebase/auth';
+import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
-import { Student } from '../types/placement';
+import {
+  DEFAULT_EXECUTIVES,
+  Student,
+  UserRole,
+} from '../types/placement';
 import {
   fetchServerAuthStatus,
+  firebaseSessionApi,
   staffLoginApi,
   studentLoginApi,
 } from '../services/apiClient';
+import { resolveTrustedFirebaseSession } from '../services/firestoreService';
 
 interface RoleSelectHomeProps {
   students: Student[];
-  onEnterRole: (role: 'Admin' | 'Placement Executive', actorId?: string) => void;
+  unprovisionedNotice?: string;
+  onEnterRole: (
+    role: 'Admin' | 'Placement Executive',
+    actorId?: string,
+    executiveName?: string
+  ) => void;
   onStudentLogin: (student: Student) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -30,6 +41,7 @@ interface RoleSelectHomeProps {
 
 export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
   students,
+  unprovisionedNotice,
   onEnterRole,
   onStudentLogin,
   theme,
@@ -40,6 +52,7 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
   const [adminError, setAdminError] = useState('');
   const [adminLoading, setAdminLoading] = useState(false);
 
+  const [selectedExecutive, setSelectedExecutive] = useState<string>(DEFAULT_EXECUTIVES[0]);
   const [execLoading, setExecLoading] = useState(false);
   const [execError, setExecError] = useState('');
 
@@ -82,10 +95,20 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
     setAdminLoading(true);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      const trusted = await resolveTrustedFirebaseSession(cred.user);
+      if (trusted.trustedRole !== 'Admin') {
+        await signOut(auth);
+        setAdminError(
+          trusted.unprovisioned
+            ? `Account ${trusted.email ?? ''} has no Admin assignment in Firestore.`
+            : 'This Google account does not have Admin permissions.'
+        );
+        return;
+      }
+      const idToken = await cred.user.getIdToken();
       const res = await staffLoginApi({
         role: 'Admin',
-        passcode: adminPasscode.trim() || undefined,
-        googleEmail: cred.user.email ?? undefined,
+        firebaseIdToken: idToken,
       });
       onEnterRole('Admin', res.actorId);
     } catch (err) {
@@ -103,12 +126,79 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
     setExecError('');
     setExecLoading(true);
     try {
-      const res = await staffLoginApi({ role: 'Placement Executive' });
-      onEnterRole('Placement Executive', res.actorId);
+      const res = await staffLoginApi({
+        role: 'Placement Executive',
+        executiveName: selectedExecutive,
+      });
+      onEnterRole('Placement Executive', res.actorId, selectedExecutive);
     } catch (err) {
       setExecError(err instanceof Error ? err.message : 'Unable to sign in as Executive.');
     } finally {
       setExecLoading(false);
+    }
+  };
+
+  const handleGoogleExec = async () => {
+    setExecError('');
+    setExecLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const trusted = await resolveTrustedFirebaseSession(cred.user);
+      if (trusted.trustedRole !== 'Placement Executive') {
+        await signOut(auth);
+        setExecError(
+          trusted.unprovisioned
+            ? `Account ${trusted.email ?? ''} is not provisioned as a Placement Executive in Firestore.`
+            : `Signed-in account holds role "${trusted.trustedRole}" instead of Placement Executive.`
+        );
+        return;
+      }
+      const idToken = await cred.user.getIdToken();
+      const res = await staffLoginApi({
+        role: 'Placement Executive',
+        firebaseIdToken: idToken,
+      });
+      onEnterRole(
+        'Placement Executive',
+        res.actorId,
+        trusted.executiveName || res.executiveName || selectedExecutive
+      );
+    } catch (err) {
+      setExecError(
+        err instanceof Error ? err.message : 'Google sign-in failed for Placement Executive.'
+      );
+    } finally {
+      setExecLoading(false);
+    }
+  };
+
+  const handleGoogleStudent = async () => {
+    setLoginError('');
+    setStudentLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const trusted = await resolveTrustedFirebaseSession(cred.user);
+      if (trusted.trustedRole !== 'Student' || !trusted.linkedStudentId) {
+        await signOut(auth);
+        setLoginError(
+          trusted.unprovisioned
+            ? `Account ${trusted.email ?? ''} is not linked to a Student record in Firestore.`
+            : 'This Google account is not linked to a Student profile.'
+        );
+        return;
+      }
+      const idToken = await cred.user.getIdToken();
+      await firebaseSessionApi(idToken);
+      const matched = students.find((s) => s.id === trusted.linkedStudentId);
+      if (matched) {
+        onStudentLogin(matched);
+      }
+    } catch (err) {
+      setLoginError(
+        err instanceof Error ? err.message : 'Google sign-in failed for Student.'
+      );
+    } finally {
+      setStudentLoading(false);
     }
   };
 
@@ -199,6 +289,14 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
             <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400">
               Choose Admin or Placement Executive for institute operations, or sign in as a Student using your assigned Login ID and Password.
             </p>
+            {unprovisionedNotice && (
+              <div
+                role="alert"
+                className="mt-4 px-4 py-2.5 text-xs rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200"
+              >
+                {unprovisionedNotice}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -283,8 +381,32 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
                   Placement Executive
                 </h2>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Add and assign students, issue hashed student credentials, conduct Resume/LinkedIn/Naukri audits, run AI prep tools, and track interviews.
+                  Add and manage assigned students, issue hashed student credentials, conduct Resume/LinkedIn/Naukri audits, run AI prep tools, and track interviews.
                 </p>
+
+                <div className="mt-4">
+                  <label
+                    htmlFor="executive-profile-select"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Executive Profile
+                  </label>
+                  <select
+                    id="executive-profile-select"
+                    value={selectedExecutive}
+                    onChange={(e) => {
+                      setSelectedExecutive(e.target.value);
+                      setExecError('');
+                    }}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    {DEFAULT_EXECUTIVES.map((exec) => (
+                      <option key={exec} value={exec}>
+                        {exec}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
                 {execError && (
                   <div
@@ -296,15 +418,25 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={handleExecEnter}
-                disabled={execLoading}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-60 text-white dark:text-slate-900 transition-colors"
-              >
-                <span>{execLoading ? 'Signing in...' : 'Enter as Executive'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleExecEnter}
+                  disabled={execLoading}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-60 text-white dark:text-slate-900 transition-colors"
+                >
+                  <span>{execLoading ? 'Signing in...' : 'Enter as Executive'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGoogleExec}
+                  disabled={execLoading}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <span>Sign in with Google (Executive)</span>
+                </button>
+              </div>
             </div>
 
             {/* 3. Student Login Card */}
@@ -401,14 +533,24 @@ export const RoleSelectHome: React.FC<RoleSelectHomeProps> = ({
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={studentLoading}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-900 dark:text-slate-100 transition-colors"
-              >
-                <span>{studentLoading ? 'Verifying...' : 'Login to My Profile'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={studentLoading}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-900 dark:text-slate-100 transition-colors"
+                >
+                  <span>{studentLoading ? 'Verifying...' : 'Login to My Profile'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGoogleStudent}
+                  disabled={studentLoading}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <span>Sign in with Google (Student)</span>
+                </button>
+              </div>
             </form>
           </div>
         </div>

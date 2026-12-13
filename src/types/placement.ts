@@ -32,7 +32,31 @@ export interface UserAccount {
   email: string;
   displayName: string;
   role: UserRole;
+  executiveName?: string;
   linkedStudentId?: string;
+}
+
+export interface RoleAssignment {
+  id: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  executiveName?: string;
+  linkedStudentId?: string;
+  createdBy?: string;
+}
+
+export function emailToAssignmentId(email: string): string {
+  return email
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, '_u_')
+    .replace(/-/g, '_h_')
+    .replace(/@/g, '_a_')
+    .replace(/\./g, '_d_')
+    .replace(/\+/g, '_p_')
+    .replace(/[^a-z0-9_-]/g, '_x_')
+    .slice(0, 128);
 }
 
 export interface Student {
